@@ -24,10 +24,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material3.Card
@@ -73,6 +75,7 @@ enum class AppTab(
 ) {
     LIST("Lista", Icons.Filled.ShoppingCart, Icons.Outlined.ShoppingCart, "tab_list"),
     STORES("Negozi", Icons.Filled.Storefront, Icons.Outlined.Storefront, "tab_stores"),
+    OFFERS("Offerte", Icons.Filled.LocalOffer, Icons.Outlined.LocalOffer, "tab_offers"),
     FAMILY("Famiglia", Icons.Filled.Groups, Icons.Outlined.Groups, "tab_family")
 }
 
@@ -107,6 +110,7 @@ fun MainAppScreen(
     val storeSortMode by viewModel.storeSortMode.collectAsStateWithLifecycle()
     val storeGroupsUi by viewModel.storeGroupsState.collectAsStateWithLifecycle()
     val hasSearchedStores by viewModel.hasSearchedStores.collectAsStateWithLifecycle()
+    val livePromotionsUi by viewModel.livePromotionsState.collectAsStateWithLifecycle()
 
     val notificationPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -254,6 +258,21 @@ fun MainAppScreen(
                                 onRadiusChange = viewModel::updateSearchRadius,
                                 onSortModeChange = viewModel::setStoreSortMode,
                                 onRefreshStores = viewModel::searchNearbyStoresAndMatch,
+                                onShowFeedback = { msg ->
+                                    scope.launch { snackbarHostState.showSnackbar(msg) }
+                                }
+                            )
+
+                            AppTab.OFFERS -> NearbyOffersScreen(
+                                locationState = locationState,
+                                searchRadiusMeters = searchRadiusMeters,
+                                promotionsUi = livePromotionsUi,
+                                hasSearched = hasSearchedStores,
+                                onUseGpsLocation = viewModel::loadLocationFromGps,
+                                onSearchAddress = viewModel::searchLocationByQuery,
+                                onRadiusChange = viewModel::updateSearchRadius,
+                                onRefreshPromotions = viewModel::refreshLivePromotions,
+                                onAddPromoToList = viewModel::addPromotionToShoppingList,
                                 onShowFeedback = { msg ->
                                     scope.launch { snackbarHostState.showSnackbar(msg) }
                                 }

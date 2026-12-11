@@ -224,9 +224,9 @@ class NearbyStoresService(private val context: Context) {
     suspend fun findNearbyStores(
         latitude: Double,
         longitude: Double,
-        radiusMeters: Int = 2500
+        radiusMeters: Int = 5000
     ): Result<List<NearbyPlace>> = withContext(Dispatchers.IO) {
-        val safeRadius = radiusMeters.coerceIn(500, 8000)
+        val safeRadius = radiusMeters.coerceIn(1000, 100_000)
         val cacheKey = "${String.format(Locale.US, "%.3f,%.3f", latitude, longitude)}:$safeRadius"
         val now = System.currentTimeMillis()
         storesCache[cacheKey]?.let { entry ->
@@ -236,7 +236,7 @@ class NearbyStoresService(private val context: Context) {
         }
 
         val overpassQuery = """
-            [out:json][timeout:20];
+            [out:json][timeout:30];
             nwr["shop"~"^(supermarket|convenience|greengrocer|bakery|butcher|seafood|cheese|dairy|deli|organic|chemist|department_store|wholesale)$"](around:$safeRadius,$latitude,$longitude);
             out center tags 60;
         """.trimIndent()
@@ -429,7 +429,7 @@ class NearbyStoresService(private val context: Context) {
 
         for (q in queries) {
             val encoded = URLEncoder.encode(q, "UTF-8")
-            val url = "https://photon.komoot.io/api/?q=$encoded&lat=$userLat&lon=$userLon&limit=15&lang=it"
+            val url = "https://photon.komoot.io/api/?q=$encoded&lat=$userLat&lon=$userLon&limit=25&lang=it"
             val request = Request.Builder()
                 .url(url)
                 .header("User-Agent", "SpesaVicinoAndroid/1.0")

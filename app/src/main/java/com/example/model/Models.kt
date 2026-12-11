@@ -196,7 +196,8 @@ data class StoreMatchedProduct(
     val department: String,
     val hasOffer: Boolean,
     val offerBadge: String? = null,
-    val offerDetails: String? = null
+    val offerDetails: String? = null,
+    val estimatedPriceEuro: Double? = null
 )
 
 data class StoreProductGroup(
@@ -205,7 +206,10 @@ data class StoreProductGroup(
     val missingItemNames: List<String> = emptyList(),
     val totalRequestedItems: Int,
     val offersCount: Int,
-    val storeSummaryNote: String = ""
+    val storeSummaryNote: String = "",
+    val estimatedCostMinEuro: Double? = null,
+    val estimatedCostMaxEuro: Double? = null,
+    val estimatedCostNote: String? = null
 )
 
 enum class StoreSortMode(val label: String) {
@@ -213,6 +217,48 @@ enum class StoreSortMode(val label: String) {
     NEAREST("Più vicini"),
     WITH_OFFERS("Con offerte")
 }
+
+object StoreRadiusOptions {
+    val STEPS_METERS = listOf(
+        1000, 2500, 5000, 7500, 10000, 15000, 20000,
+        30000, 40000, 50000, 65000, 80000, 100000
+    )
+    const val DEFAULT_RADIUS_METERS = 5000
+
+    fun stepDown(currentMeters: Int): Int {
+        val currentIdx = STEPS_METERS.indexOfFirst { it >= currentMeters }.let { if (it < 0) STEPS_METERS.lastIndex else it }
+        return if (currentIdx > 0) STEPS_METERS[currentIdx - 1] else STEPS_METERS.first()
+    }
+
+    fun stepUp(currentMeters: Int): Int {
+        val currentIdx = STEPS_METERS.indexOfLast { it <= currentMeters }.let { if (it < 0) 0 else it }
+        return if (currentIdx < STEPS_METERS.lastIndex) STEPS_METERS[currentIdx + 1] else STEPS_METERS.last()
+    }
+
+    fun canStepDown(currentMeters: Int): Boolean = currentMeters > STEPS_METERS.first()
+    fun canStepUp(currentMeters: Int): Boolean = currentMeters < STEPS_METERS.last()
+
+    fun formatKm(meters: Int): String {
+        val km = meters / 1000.0
+        return if (meters % 1000 == 0) {
+            "${meters / 1000} km"
+        } else {
+            String.format(java.util.Locale.ITALIAN, "%.1f km", km)
+        }
+    }
+}
+
+data class LiveStorePromotion(
+    val id: String,
+    val store: NearbyPlace,
+    val productTitle: String,
+    val category: String,
+    val promoBadge: String,
+    val promoPriceLabel: String,
+    val regularPriceLabel: String? = null,
+    val validityNote: String,
+    val matchesShoppingList: Boolean = false
+)
 
 data class LiveAlertBanner(
     val id: String,

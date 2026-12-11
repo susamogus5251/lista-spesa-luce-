@@ -25,6 +25,7 @@ import com.example.model.FamilyActivity
 import com.example.model.FamilyMember
 import com.example.model.FamilyRoles
 import com.example.model.GroceryCategory
+import com.example.model.LiveStorePromotion
 import com.example.model.LocalUserProfile
 import com.example.model.LocationState
 import com.example.model.NearbyPlace
@@ -35,6 +36,7 @@ import com.example.model.StoreProductGroup
 import com.example.model.StoreSortMode
 import com.example.model.UiState
 import com.example.ui.screens.FamilySyncScreen
+import com.example.ui.screens.NearbyOffersScreen
 import com.example.ui.screens.NearbyStoresScreen
 import com.example.ui.screens.ProfileRegistrationScreen
 import com.example.ui.screens.ShoppingListScreen
@@ -291,7 +293,7 @@ class AppUiButtonsRobolectricTest {
     @Test
     fun `nearby stores screen buttons search radius sort and refresh work`() {
         var searchedQuery: String? = null
-        var selectedRadius = 2500
+        val selectedRadiusState = androidx.compose.runtime.mutableIntStateOf(5000)
         var selectedSort = StoreSortMode.MOST_PRODUCTS
         var refreshed = false
 
@@ -315,13 +317,17 @@ class AppUiButtonsRobolectricTest {
                     department = "Latticini",
                     hasOffer = true,
                     offerBadge = "-20%",
-                    offerDetails = "Offerta settimanale"
+                    offerDetails = "Offerta settimanale",
+                    estimatedPriceEuro = 2.60
                 )
             ),
             missingItemNames = emptyList(),
             totalRequestedItems = 1,
             offersCount = 1,
-            storeSummaryNote = "Ottimo assortimento"
+            storeSummaryNote = "Ottimo assortimento",
+            estimatedCostMinEuro = 2.30,
+            estimatedCostMaxEuro = 2.90,
+            estimatedCostNote = "Prezzi indicativi Conad"
         )
 
         composeRule.setContent {
@@ -329,13 +335,13 @@ class AppUiButtonsRobolectricTest {
                 NearbyStoresScreen(
                     pendingItemsCount = 1,
                     locationState = LocationState(45.4642, 9.19, "Milano", false),
-                    searchRadiusMeters = selectedRadius,
+                    searchRadiusMeters = selectedRadiusState.intValue,
                     sortMode = selectedSort,
                     storeGroupsUi = UiState.Success(listOf(group)),
                     hasSearched = true,
                     onUseGpsLocation = {},
                     onSearchAddress = { searchedQuery = it },
-                    onRadiusChange = { selectedRadius = it },
+                    onRadiusChange = { selectedRadiusState.intValue = it },
                     onSortModeChange = { selectedSort = it },
                     onRefreshStores = { refreshed = true },
                     onShowFeedback = {}
@@ -351,18 +357,115 @@ class AppUiButtonsRobolectricTest {
         composeRule.onNodeWithTag("refresh_stores_button").performClick()
         assertTrue(refreshed)
 
-        composeRule.onNodeWithText("5 km").performClick()
-        assertEquals(5000, selectedRadius)
+        composeRule.onNodeWithTag("radius_increase_button").performClick()
+        assertEquals(7500, selectedRadiusState.intValue)
+        composeRule.onNodeWithTag("radius_value_text").assertTextContains("7,5 km", substring = true)
+
+        composeRule.onNodeWithTag("radius_decrease_button").performClick()
+        assertEquals(5000, selectedRadiusState.intValue)
+        composeRule.onNodeWithTag("radius_value_text").assertTextContains("5 km", substring = true)
+
+        repeat(10) {
+            composeRule.onNodeWithTag("radius_increase_button").performClick()
+        }
+        assertEquals(100_000, selectedRadiusState.intValue)
+        composeRule.onNodeWithTag("radius_value_text").assertTextContains("100 km", substring = true)
+        composeRule.onNodeWithTag("radius_increase_button").assertIsNotEnabled()
+        selectedRadiusState.intValue = 5000
+        composeRule.waitForIdle()
 
         composeRule.onNodeWithText("Più vicini").performClick()
         assertEquals(StoreSortMode.NEAREST, selectedSort)
 
         composeRule.onNodeWithTag("stores_lazy_column").performScrollToNode(hasTestTag("efficient_trip_summary_card"))
         composeRule.onNodeWithTag("efficient_trip_summary_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("stores_lazy_column").performScrollToNode(hasTestTag("nearby_stores_map_card"))
+        composeRule.onNodeWithTag("nearby_stores_map_card").assertIsDisplayed()
         composeRule.onNodeWithTag("stores_lazy_column").performScrollToNode(hasTestTag("store_group_node_1"))
         composeRule.onNodeWithTag("store_group_node_1").assertIsDisplayed()
-        composeRule.onNodeWithTag("stores_lazy_column").performScrollToNode(hasTestTag("open_map_node_1"))
-        composeRule.onNodeWithTag("open_map_node_1").performClick()
+        composeRule.onNodeWithTag("store_cost_estimate_node_1").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("open_map_node_1").performScrollTo().performClick()
+
+        // Switch to full-screen Map view and tap store logo pin
+        composeRule.onNodeWithTag("view_mode_map").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("nearby_stores_fullscreen_map").assertIsDisplayed()
+        composeRule.onNodeWithTag("map_pin_node_1").performClick()
+        composeRule.onNodeWithTag("map_selected_store_card").assertIsDisplayed()
+    }
+
+    @Test
+    fun `nearby offers screen shows live promotions filters radius and adds to list`() {
+        val radiusState = androidx.compose.runtime.mutableIntStateOf(5000)
+        var addedPromoTitle: String? = null
+        var refreshed = false
+
+        val lidl = NearbyPlace(
+            osmId = "node_lidl",
+            name = "Lidl Milano",
+            brand = "Lidl",
+            shopType = "supermarket",
+            shopTypeLabel = "Supermercato",
+            address = "Viale Monza 50, Milano",
+            latitude = 45.490,
+            longitude = 9.215,
+            distanceMeters = 850
+        )
+        val promos = listOf(
+            LiveStorePromotion(
+                id = "p1",
+                store = lidl,
+                productTitle = "Olio Extra Vergine 1 L",
+                category = "Dispensa",
+                promoBadge = "-30%",
+                promoPriceLabel = "€5,49",
+                regularPriceLabel = "€7,89",
+                validityNote = "Volantino attivo questa settimana",
+                matchesShoppingList = true
+            ),
+            LiveStorePromotion(
+                id = "p2",
+                store = lidl,
+                productTitle = "Mele Golden 2 kg",
+                category = "Ortofrutta",
+                promoBadge = "Sottocosto",
+                promoPriceLabel = "€1,99",
+                regularPriceLabel = "€2,99",
+                validityNote = "Fino a domenica",
+                matchesShoppingList = false
+            )
+        )
+
+        composeRule.setContent {
+            SpesaVicinoTheme {
+                NearbyOffersScreen(
+                    locationState = LocationState(45.485, 9.210, "Milano", false),
+                    searchRadiusMeters = radiusState.intValue,
+                    promotionsUi = UiState.Success(promos),
+                    hasSearched = true,
+                    onUseGpsLocation = {},
+                    onSearchAddress = {},
+                    onRadiusChange = { radiusState.intValue = it },
+                    onRefreshPromotions = { refreshed = true },
+                    onAddPromoToList = { addedPromoTitle = it.productTitle },
+                    onShowFeedback = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("refresh_offers_button").performClick()
+        assertTrue(refreshed)
+
+        composeRule.onNodeWithTag("offers_radius_increase").performClick()
+        assertEquals(7500, radiusState.intValue)
+
+        composeRule.onNodeWithTag("offers_filter_list").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("offers_lazy_column").performScrollToNode(hasTestTag("promo_card_p1"))
+        composeRule.onNodeWithTag("promo_card_p1").assertIsDisplayed()
+        composeRule.onNodeWithTag("add_promo_to_list_p1").performScrollTo().performClick()
+        assertEquals("Olio Extra Vergine 1 L", addedPromoTitle)
     }
 
     @Test

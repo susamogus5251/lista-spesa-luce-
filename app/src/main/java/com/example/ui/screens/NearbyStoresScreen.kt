@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -30,12 +31,17 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Directions
+import androidx.compose.material.icons.filled.Euro
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Storefront
@@ -43,6 +49,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -69,10 +76,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.model.LocationState
+import com.example.model.NearbyPlace
 import com.example.model.StoreMatchedProduct
 import com.example.model.StoreProductGroup
+import com.example.model.StoreRadiusOptions
 import com.example.model.StoreSortMode
 import com.example.model.UiState
+import com.example.ui.components.NearbyStoresMapView
+import com.example.ui.components.StoreBrandLogoBadge
 import java.util.Locale
 
 @Composable
@@ -93,6 +104,7 @@ fun NearbyStoresScreen(
     val context = LocalContext.current
     var addressQuery by remember { mutableStateOf("") }
     var permissionDeniedNote by remember { mutableStateOf(false) }
+    var isMapFullScreen by remember { mutableStateOf(false) }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -222,21 +234,92 @@ fun NearbyStoresScreen(
                     )
                 }
 
-                // Radius & Sort chips wrapped cleanly so no label is ever cut off
+                // Radius stepper (- / +) from 1 km up to 100 km
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("radius_selector")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        FilledTonalIconButton(
+                            onClick = { onRadiusChange(StoreRadiusOptions.stepDown(searchRadiusMeters)) },
+                            enabled = StoreRadiusOptions.canStepDown(searchRadiusMeters),
+                            modifier = Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("radius_decrease_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Remove,
+                                contentDescription = "Riduci raggio"
+                            )
+                        }
+                        Text(
+                            text = "Raggio: ${StoreRadiusOptions.formatKm(searchRadiusMeters)}",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.testTag("radius_value_text")
+                        )
+                        FilledTonalIconButton(
+                            onClick = { onRadiusChange(StoreRadiusOptions.stepUp(searchRadiusMeters)) },
+                            enabled = StoreRadiusOptions.canStepUp(searchRadiusMeters),
+                            modifier = Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("radius_increase_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Add,
+                                contentDescription = "Aumenta raggio"
+                            )
+                        }
+                    }
+                }
+
+                // View Mode (Lista / Mappa) & Sort chips wrapped cleanly
                 @OptIn(ExperimentalLayoutApi::class)
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    listOf(1000 to "1 km", 2500 to "2,5 km", 5000 to "5 km").forEach { (meters, label) ->
-                        FilterChip(
-                            selected = searchRadiusMeters == meters,
-                            onClick = { onRadiusChange(meters) },
-                            label = { Text(label) },
-                            modifier = Modifier.height(34.dp)
-                        )
-                    }
+                    FilterChip(
+                        selected = !isMapFullScreen,
+                        onClick = { isMapFullScreen = false },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.FormatListBulleted,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = { Text("Lista") },
+                        modifier = Modifier
+                            .height(34.dp)
+                            .testTag("view_mode_list")
+                    )
+                    FilterChip(
+                        selected = isMapFullScreen,
+                        onClick = { isMapFullScreen = true },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Map,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = { Text("Mappa") },
+                        modifier = Modifier
+                            .height(34.dp)
+                            .testTag("view_mode_map")
+                    )
                     StoreSortMode.entries.forEach { mode ->
                         FilterChip(
                             selected = sortMode == mode,
@@ -315,11 +398,25 @@ fun NearbyStoresScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Nessun negozio trovato nel raggio selezionato. Prova ad ampliare il raggio a 5 km o cambiare località.",
+                            text = "Nessun negozio trovato nel raggio di ${StoreRadiusOptions.formatKm(searchRadiusMeters)}. Prova ad aumentare il raggio con + o cambiare località.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                } else if (isMapFullScreen && locationState != null) {
+                    NearbyStoresMapView(
+                        centerLocation = locationState,
+                        searchRadiusMeters = searchRadiusMeters,
+                        groups = groups,
+                        isExpanded = true,
+                        onToggleExpand = { isMapFullScreen = false },
+                        onOpenDirections = { group ->
+                            openStoreDirections(context, group.store, onShowFeedback)
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("nearby_stores_fullscreen_map")
+                    )
                 } else {
                     LazyColumn(
                         modifier = Modifier
@@ -334,6 +431,25 @@ fun NearbyStoresScreen(
                                 EfficientTripSummaryCard(
                                     groups = groups,
                                     bestStore = bestStore
+                                )
+                            }
+                        }
+
+                        if (locationState != null) {
+                            item(key = "nearby_stores_map_card") {
+                                NearbyStoresMapView(
+                                    centerLocation = locationState,
+                                    searchRadiusMeters = searchRadiusMeters,
+                                    groups = groups,
+                                    isExpanded = false,
+                                    onToggleExpand = { isMapFullScreen = true },
+                                    onOpenDirections = { group ->
+                                        openStoreDirections(context, group.store, onShowFeedback)
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(236.dp)
+                                        .testTag("nearby_stores_map_card")
                                 )
                             }
                         }
@@ -357,7 +473,7 @@ fun NearbyStoresScreen(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "Negozi ordinati per quanti articoli diversi della lista puoi prendere in un unico viaggio. Le offerte sono indicative per insegna e stagione.",
+                                        text = "Negozi ordinati per articoli abbinati. Sotto ogni lista trovi la stima indicativa della spesa.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onTertiaryContainer
                                     )
@@ -369,22 +485,7 @@ fun NearbyStoresScreen(
                             StoreMatchGroupCard(
                                 group = group,
                                 onOpenMap = {
-                                    val geoUri = Uri.parse(
-                                        "geo:${group.store.latitude},${group.store.longitude}?q=${Uri.encode(group.store.name)}"
-                                    )
-                                    val geoIntent = Intent(Intent.ACTION_VIEW, geoUri)
-                                    val launchedGeo = runCatching { context.startActivity(geoIntent) }.isSuccess
-                                    if (!launchedGeo) {
-                                        val webUri = Uri.parse(
-                                            "https://www.openstreetmap.org/?mlat=${group.store.latitude}&mlon=${group.store.longitude}#map=17/${group.store.latitude}/${group.store.longitude}"
-                                        )
-                                        val webLaunched = runCatching {
-                                            context.startActivity(Intent(Intent.ACTION_VIEW, webUri))
-                                        }.isSuccess
-                                        if (!webLaunched) {
-                                            onShowFeedback("Nessuna app mappe o browser disponibile.")
-                                        }
-                                    }
+                                    openStoreDirections(context, group.store, onShowFeedback)
                                 }
                             )
                         }
@@ -427,6 +528,13 @@ private fun StoreMatchGroupCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top
             ) {
+                StoreBrandLogoBadge(
+                    name = store.name,
+                    brand = store.brand,
+                    shopType = store.shopType,
+                    size = 44.dp
+                )
+                Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -558,6 +666,56 @@ private fun StoreMatchGroupCard(
                         MatchedProductRow(product = prod)
                     }
                 }
+
+                val minEuro = group.estimatedCostMinEuro
+                val maxEuro = group.estimatedCostMaxEuro
+                if (minEuro != null && maxEuro != null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("store_cost_estimate_${store.osmId}")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Euro,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Spesa stimata in questo negozio",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                                Text(
+                                    text = group.estimatedCostNote
+                                        ?: "Stima indicativa basata su quantità e insegna",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = String.format(Locale.ITALIAN, "€%.2f–€%.2f", minEuro, maxEuro),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -590,6 +748,14 @@ private fun MatchedProductRow(product: StoreMatchedProduct) {
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f, fill = false)
                 )
+                if (product.estimatedPriceEuro != null) {
+                    Text(
+                        text = String.format(Locale.ITALIAN, "~€%.2f", product.estimatedPriceEuro),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
                 if (product.hasOffer && !product.offerBadge.isNullOrBlank()) {
                     Surface(
                         color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -757,6 +923,29 @@ private fun EfficientTripSummaryCard(
                     color = MaterialTheme.colorScheme.onPrimaryContainer
                 )
             }
+        }
+    }
+}
+
+internal fun openStoreDirections(
+    context: android.content.Context,
+    store: NearbyPlace,
+    onShowFeedback: (String) -> Unit
+) {
+    val geoUri = Uri.parse(
+        "geo:${store.latitude},${store.longitude}?q=${Uri.encode(store.name)}"
+    )
+    val geoIntent = Intent(Intent.ACTION_VIEW, geoUri)
+    val launchedGeo = runCatching { context.startActivity(geoIntent) }.isSuccess
+    if (!launchedGeo) {
+        val webUri = Uri.parse(
+            "https://www.openstreetmap.org/?mlat=${store.latitude}&mlon=${store.longitude}#map=17/${store.latitude}/${store.longitude}"
+        )
+        val webLaunched = runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, webUri))
+        }.isSuccess
+        if (!webLaunched) {
+            onShowFeedback("Nessuna app mappe o browser disponibile.")
         }
     }
 }

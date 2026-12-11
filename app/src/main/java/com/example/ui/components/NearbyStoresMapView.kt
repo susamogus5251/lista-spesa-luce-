@@ -1,0 +1,631 @@
+package com.example.ui.components
+
+import android.graphics.BitmapFactory
+import android.util.LruCache
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Directions
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.model.LocationState
+import com.example.model.StoreProductGroup
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import kotlin.math.PI
+import kotlin.math.atan
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.ln
+import kotlin.math.log2
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sinh
+import kotlin.math.tan
+
+private object OsmTileCache {
+    private val cache = LruCache<String, ImageBitmap>(72)
+    private val failedTiles = ConcurrentHashMap<String, Long>()
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .build()
+
+    fun getCached(z: Int, x: Int, y: Int): ImageBitmap? = cache.get("$z/$x/$y")
+
+    suspend fun fetchTile(z: Int, x: Int, y: Int): ImageBitmap? {
+        val key = "$z/$x/$y"
+        cache.get(key)?.let { return it }
+        val lastFail = failedTiles[key]
+        if (lastFail != null && System.currentTimeMillis() - lastFail < 30_000L) {
+            return null
+        }
+
+        return withContext(Dispatchers.IO) {
+            try {
+                val url = "https://tile.openstreetmap.org/$z/$x/$y.png"
+                val req = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", "SpesaVicinoAndroid/1.0 (family-grocery-finder)")
+                    .get()
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        failedTiles[key] = System.currentTimeMillis()
+                        return@withContext null
+                    }
+                    val bytes = resp.body?.bytes() ?: return@withContext null
+                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@withContext null
+                    val img = bmp.asImageBitmap()
+                    cache.put(key, img)
+                    img
+                }
+            } catch (_: Exception) {
+                failedTiles[key] = System.currentTimeMillis()
+                null
+            }
+        }
+    }
+}
+
+private fun latToNormY(lat: Double): Double {
+    val clamped = lat.coerceIn(-85.0511, 85.0511)
+    val rad = Math.toRadians(clamped)
+    return (1.0 - ln(tan(rad) + 1.0 / cos(rad)) / PI) / 2.0
+}
+
+private fun normYToLat(normY: Double): Double {
+    val clamped = normY.coerceIn(0.005, 0.995)
+    val n = PI - 2.0 * PI * clamped
+    return Math.toDegrees(atan(sinh(n)))
+}
+
+private fun lonToNormX(lon: Double): Double = (lon + 180.0) / 360.0
+
+private fun computeAutoFitZoom(
+    centerLat: Double,
+    radiusMeters: Int,
+    minViewportPx: Float,
+    tileSizePx: Float
+): Float {
+    if (minViewportPx <= 0f || tileSizePx <= 0f) return 13f
+    val circumferenceAtLat = 40_075_016.686 * cos(Math.toRadians(centerLat.coerceIn(-80.0, 80.0)))
+    val targetDiameterPx = minViewportPx * 0.72
+    val worldPx = circumferenceAtLat * (targetDiameterPx / (radiusMeters.coerceAtLeast(500) * 2.0))
+    val rawZoom = log2((worldPx / tileSizePx).coerceAtLeast(1.0)).toFloat()
+    return rawZoom.coerceIn(6.0f, 16.0f)
+}
+
+@Composable
+fun NearbyStoresMapView(
+    centerLocation: LocationState,
+    searchRadiusMeters: Int,
+    groups: List<StoreProductGroup>,
+    isExpanded: Boolean,
+    onToggleExpand: (() -> Unit)? = null,
+    onOpenDirections: (StoreProductGroup) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current
+    val tileSizePx = with(density) { 256.dp.toPx() }
+
+    var cameraLat by remember(centerLocation.latitude, centerLocation.longitude) {
+        mutableStateOf(centerLocation.latitude)
+    }
+    var cameraLon by remember(centerLocation.latitude, centerLocation.longitude) {
+        mutableStateOf(centerLocation.longitude)
+    }
+    var zoom by remember(centerLocation.latitude, centerLocation.longitude, searchRadiusMeters) {
+        mutableFloatStateOf(13f)
+    }
+    var hasUserAdjustedCamera by remember(centerLocation.latitude, centerLocation.longitude, searchRadiusMeters) {
+        mutableStateOf(false)
+    }
+    var selectedGroup by remember(groups) {
+        mutableStateOf<StoreProductGroup?>(null)
+    }
+    var tileRevision by remember { mutableIntStateOf(0) }
+
+    val mapGridBg = MaterialTheme.colorScheme.surfaceContainerHighest
+    val mapGridLine = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    val radiusFill = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+    val radiusStroke = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+    val userDotColor = MaterialTheme.colorScheme.primary
+
+    BoxWithConstraints(
+        modifier = modifier
+            .clip(RoundedCornerShape(if (isExpanded) 0.dp else 20.dp))
+            .background(mapGridBg)
+            .clipToBounds()
+    ) {
+        val widthPx = with(density) { maxWidth.toPx() }
+        val heightPx = with(density) { maxHeight.toPx() }
+        val minDimPx = minOf(widthPx, heightPx)
+
+        LaunchedEffect(centerLocation.latitude, centerLocation.longitude, searchRadiusMeters, minDimPx) {
+            if (!hasUserAdjustedCamera && minDimPx > 0f) {
+                cameraLat = centerLocation.latitude
+                cameraLon = centerLocation.longitude
+                zoom = computeAutoFitZoom(centerLocation.latitude, searchRadiusMeters, minDimPx, tileSizePx)
+            }
+        }
+
+        val worldSizePx = tileSizePx * 2.0.pow(zoom.toDouble())
+        val camWorldX = lonToNormX(cameraLon) * worldSizePx
+        val camWorldY = latToNormY(cameraLat) * worldSizePx
+        val originWorldX = camWorldX - widthPx / 2.0
+        val originWorldY = camWorldY - heightPx / 2.0
+
+        val tileZ = zoom.roundToInt().coerceIn(6, 17)
+        val numTiles = 1 shl tileZ
+        val screenTileSizePx = (worldSizePx / numTiles.toDouble()).toFloat()
+
+        val startTileX = floor(originWorldX / screenTileSizePx).toInt()
+        val endTileX = ceil((originWorldX + widthPx) / screenTileSizePx).toInt()
+        val startTileY = floor(originWorldY / screenTileSizePx).toInt().coerceIn(0, numTiles - 1)
+        val endTileY = ceil((originWorldY + heightPx) / screenTileSizePx).toInt().coerceIn(0, numTiles - 1)
+
+        // Fetch visible OpenStreetMap tiles asynchronously
+        val visibleTileKeys = buildList {
+            for (ty in startTileY..endTileY) {
+                for (txRaw in startTileX..endTileX) {
+                    val tx = ((txRaw % numTiles) + numTiles) % numTiles
+                    add(Triple(tileZ, tx, ty))
+                }
+            }
+        }
+
+        LaunchedEffect(visibleTileKeys) {
+            visibleTileKeys.take(16).forEach { (z, x, y) ->
+                if (OsmTileCache.getCached(z, x, y) == null) {
+                    val loaded = OsmTileCache.fetchTile(z, x, y)
+                    if (loaded != null) {
+                        tileRevision++
+                    }
+                }
+            }
+        }
+
+        // Interactive map canvas with pan + pinch zoom
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(worldSizePx) {
+                    detectTransformGestures { _, pan, zoomChange, _ ->
+                        hasUserAdjustedCamera = true
+                        val nextZoom = (zoom + log2(zoomChange.coerceIn(0.5f, 2.0f))).coerceIn(6.0f, 17.5f)
+                        val curWorldSize = tileSizePx * 2.0.pow(zoom.toDouble())
+                        val nextNormX = (lonToNormX(cameraLon) - pan.x / curWorldSize).coerceIn(0.0, 1.0)
+                        val nextNormY = (latToNormY(cameraLat) - pan.y / curWorldSize).coerceIn(0.005, 0.995)
+                        cameraLon = (nextNormX * 360.0) - 180.0
+                        cameraLat = normYToLat(nextNormY)
+                        zoom = nextZoom
+                    }
+                }
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                // Depend on tileRevision so newly downloaded tiles draw immediately
+                val rev = tileRevision
+                if (rev >= 0) {
+                    val step = 48.dp.toPx()
+                    var gx = 0f
+                    while (gx < size.width) {
+                        drawLine(mapGridLine, Offset(gx, 0f), Offset(gx, size.height), strokeWidth = 1f)
+                        gx += step
+                    }
+                    var gy = 0f
+                    while (gy < size.height) {
+                        drawLine(mapGridLine, Offset(0f, gy), Offset(size.width, gy), strokeWidth = 1f)
+                        gy += step
+                    }
+
+                    // Draw cached OSM map tiles
+                    for (ty in startTileY..endTileY) {
+                        for (txRaw in startTileX..endTileX) {
+                            val tx = ((txRaw % numTiles) + numTiles) % numTiles
+                            val tileBitmap = OsmTileCache.getCached(tileZ, tx, ty) ?: continue
+                            val left = (txRaw * screenTileSizePx - originWorldX).roundToInt()
+                            val top = (ty * screenTileSizePx - originWorldY).roundToInt()
+                            val right = ((txRaw + 1) * screenTileSizePx - originWorldX).roundToInt()
+                            val bottom = ((ty + 1) * screenTileSizePx - originWorldY).roundToInt()
+                            drawImage(
+                                image = tileBitmap,
+                                dstOffset = IntOffset(left, top),
+                                dstSize = IntSize((right - left).coerceAtLeast(1), (bottom - top).coerceAtLeast(1))
+                            )
+                        }
+                    }
+                }
+
+                // Draw search radius ring around centerLocation
+                val userX = (lonToNormX(centerLocation.longitude) * worldSizePx - originWorldX).toFloat()
+                val userY = (latToNormY(centerLocation.latitude) * worldSizePx - originWorldY).toFloat()
+                val metersPerPixel = (40_075_016.686 * cos(Math.toRadians(centerLocation.latitude))) / worldSizePx
+                val radiusPx = (searchRadiusMeters / metersPerPixel).toFloat()
+
+                drawCircle(
+                    color = radiusFill,
+                    radius = radiusPx,
+                    center = Offset(userX, userY)
+                )
+                drawCircle(
+                    color = radiusStroke,
+                    radius = radiusPx,
+                    center = Offset(userX, userY),
+                    style = Stroke(
+                        width = 2.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f)
+                    )
+                )
+
+                // User location indicator
+                drawCircle(
+                    color = userDotColor.copy(alpha = 0.25f),
+                    radius = 14.dp.toPx(),
+                    center = Offset(userX, userY)
+                )
+                drawCircle(
+                    color = Color.White,
+                    radius = 7.dp.toPx(),
+                    center = Offset(userX, userY)
+                )
+                drawCircle(
+                    color = userDotColor,
+                    radius = 5.dp.toPx(),
+                    center = Offset(userX, userY)
+                )
+            }
+
+            // Plot every store at its geographic coordinate with its brand logo
+            val pinHalfPx = with(density) { 24.dp.roundToPx() }
+            groups.forEach { group ->
+                val store = group.store
+                val sx = (lonToNormX(store.longitude) * worldSizePx - originWorldX).roundToInt()
+                val sy = (latToNormY(store.latitude) * worldSizePx - originWorldY).roundToInt()
+                if (sx in -pinHalfPx * 2..(widthPx.toInt() + pinHalfPx * 2) &&
+                    sy in -pinHalfPx * 2..(heightPx.toInt() + pinHalfPx * 2)
+                ) {
+                    val isSelected = selectedGroup?.store?.osmId == store.osmId
+                    StoreMapPin(
+                        group = group,
+                        isSelected = isSelected,
+                        onClick = { selectedGroup = group },
+                        modifier = Modifier
+                            .offset { IntOffset(sx - pinHalfPx, sy - pinHalfPx) }
+                            .testTag("map_pin_${store.osmId}")
+                    )
+                }
+            }
+
+            // Top-left store count badge & OSM attribution
+            Surface(
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+                shape = RoundedCornerShape(12.dp),
+                shadowElevation = 2.dp,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(10.dp)
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                    Text(
+                        text = "${groups.size} negozi sulla mappa",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "© OpenStreetMap",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            // Top-right map controls (expand, zoom +, zoom -, recenter)
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (onToggleExpand != null) {
+                    FilledTonalIconButton(
+                        onClick = onToggleExpand,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("map_expand_toggle_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isExpanded) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
+                            contentDescription = if (isExpanded) "Riduci mappa" else "Espandi mappa"
+                        )
+                    }
+                }
+                FilledTonalIconButton(
+                    onClick = {
+                        hasUserAdjustedCamera = true
+                        zoom = (zoom + 0.8f).coerceAtMost(17.5f)
+                    },
+                    modifier = Modifier
+                        .size(40.dp)
+                        .testTag("map_zoom_in_button")
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = "Ingrandisci mappa")
+                }
+                FilledTonalIconButton(
+                    onClick = {
+                        hasUserAdjustedCamera = true
+                        zoom = (zoom - 0.8f).coerceAtLeast(6.0f)
+                    },
+                    modifier = Modifier
+                        .size(40.dp)
+                        .testTag("map_zoom_out_button")
+                ) {
+                    Icon(Icons.Filled.Remove, contentDescription = "Rimpicciolisci mappa")
+                }
+                FilledTonalIconButton(
+                    onClick = {
+                        hasUserAdjustedCamera = false
+                        cameraLat = centerLocation.latitude
+                        cameraLon = centerLocation.longitude
+                        zoom = computeAutoFitZoom(centerLocation.latitude, searchRadiusMeters, minDimPx, tileSizePx)
+                    },
+                    modifier = Modifier
+                        .size(40.dp)
+                        .testTag("map_recenter_button")
+                ) {
+                    Icon(Icons.Filled.MyLocation, contentDescription = "Centra mappa")
+                }
+            }
+
+            // Selected store overlay card at bottom of map
+            selectedGroup?.let { group ->
+                SelectedStoreMapCard(
+                    group = group,
+                    onClose = { selectedGroup = null },
+                    onOpenDirections = { onOpenDirections(group) },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(10.dp)
+                        .testTag("map_selected_store_card")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StoreMapPin(
+    group: StoreProductGroup,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val store = group.store
+    Column(
+        modifier = modifier
+            .clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(contentAlignment = Alignment.TopEnd) {
+            StoreBrandLogoBadge(
+                name = store.name,
+                brand = store.brand,
+                shopType = store.shopType,
+                size = if (isSelected) 42.dp else 34.dp,
+                borderColor = if (isSelected) MaterialTheme.colorScheme.primary else Color.White
+            )
+            if (group.totalRequestedItems > 0 && group.matchedProducts.isNotEmpty()) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (group.matchedProducts.size >= group.totalRequestedItems) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.tertiary
+                    },
+                    border = BorderStroke(1.dp, Color.White),
+                    modifier = Modifier.offset(x = 4.dp, y = (-4).dp)
+                ) {
+                    Text(
+                        text = "${group.matchedProducts.size}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                    )
+                }
+            }
+        }
+        Surface(
+            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+            shape = RoundedCornerShape(6.dp),
+            shadowElevation = 2.dp
+        ) {
+            Text(
+                text = store.name,
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 10.sp,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SelectedStoreMapCard(
+    group: StoreProductGroup,
+    onClose: () -> Unit,
+    onOpenDirections: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val store = group.store
+    val distanceLabel = if (store.distanceMeters < 1000) {
+        "${store.distanceMeters} m"
+    } else {
+        String.format(Locale.ITALIAN, "%.1f km", store.distanceMeters / 1000.0)
+    }
+
+    Card(
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                StoreBrandLogoBadge(
+                    name = store.name,
+                    brand = store.brand,
+                    shopType = store.shopType,
+                    size = 40.dp
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = store.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "$distanceLabel • ${store.shopTypeLabel}" +
+                            if (group.totalRequestedItems > 0) {
+                                " • ${group.matchedProducts.size}/${group.totalRequestedItems} articoli"
+                            } else {
+                                ""
+                            },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Filled.Close, contentDescription = "Chiudi dettaglio negozio")
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = buildString {
+                        if (group.estimatedCostMinEuro != null && group.estimatedCostMaxEuro != null) {
+                            append(
+                                String.format(
+                                    Locale.ITALIAN,
+                                    "Stima ~€%.2f–€%.2f",
+                                    group.estimatedCostMinEuro,
+                                    group.estimatedCostMaxEuro
+                                )
+                            )
+                            append(" • ")
+                        }
+                        if (group.offersCount > 0) {
+                            append("${group.offersCount} offerte • ")
+                        }
+                        append(store.address)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Button(
+                    onClick = onOpenDirections,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.height(38.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Directions,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Vai", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+    }
+}

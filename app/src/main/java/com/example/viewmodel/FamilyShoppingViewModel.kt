@@ -18,6 +18,7 @@ import com.example.model.FamilyMember
 import com.example.model.FamilyRoles
 import com.example.model.GroceryCategory
 import com.example.model.LiveAlertBanner
+import com.example.model.LiveStorePromotion
 import com.example.model.LocalUserProfile
 import com.example.model.LocationState
 import com.example.model.NearbyPlace
@@ -25,6 +26,7 @@ import com.example.model.P2pNodeStatus
 import com.example.model.RemoteSyncEvents
 import com.example.model.ShoppingItem
 import com.example.model.StoreProductGroup
+import com.example.model.StoreRadiusOptions
 import com.example.model.StoreSortMode
 import com.example.model.UiState
 import com.example.notifications.FamilyNotificationHelper
@@ -36,6 +38,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -192,7 +195,7 @@ class FamilyShoppingViewModel(
     private val _locationState = MutableStateFlow<LocationState?>(null)
     val locationState: StateFlow<LocationState?> = _locationState.asStateFlow()
 
-    private val _searchRadiusMeters = MutableStateFlow(2500)
+    private val _searchRadiusMeters = MutableStateFlow(StoreRadiusOptions.DEFAULT_RADIUS_METERS)
     val searchRadiusMeters: StateFlow<Int> = _searchRadiusMeters.asStateFlow()
 
     private val _storeSortMode = MutableStateFlow(StoreSortMode.MOST_PRODUCTS)
@@ -207,10 +210,14 @@ class FamilyShoppingViewModel(
     private val _hasSearchedStores = MutableStateFlow(false)
     val hasSearchedStores: StateFlow<Boolean> = _hasSearchedStores.asStateFlow()
 
+    private val _livePromotionsState = MutableStateFlow<UiState<List<LiveStorePromotion>>>(UiState.Success(emptyList()))
+    val livePromotionsState: StateFlow<UiState<List<LiveStorePromotion>>> = _livePromotionsState.asStateFlow()
+
     private val _backgroundSyncConfig = MutableStateFlow(syncPrefs.getConfig())
     val backgroundSyncConfig: StateFlow<BackgroundSyncConfig> = _backgroundSyncConfig.asStateFlow()
 
     private var storeSearchJob: Job? = null
+    private var livePromosJob: Job? = null
 
     private val appLifecycleObserver = object : DefaultLifecycleObserver {
         override fun onStart(owner: LifecycleOwner) {
@@ -674,9 +681,16 @@ class FamilyShoppingViewModel(
     }
 
     fun updateSearchRadius(radiusMeters: Int) {
-        _searchRadiusMeters.value = radiusMeters
-        if (_locationState.value != null) {
-            searchNearbyStoresAndMatch()
+        val clamped = radiusMeters.coerceIn(
+            StoreRadiusOptions.STEPS_METERS.first(),
+            StoreRadiusOptions.STEPS_METERS.last()
+        )
+        _searchRadiusMeters.value = clamped
+        val loc = _locationState.value ?: return
+        storeSearchJob?.cancel()
+        storeSearchJob = viewModelScope.launch {
+            delay(300L)
+            executeStoreSearch(loc)
         }
     }
 
@@ -729,6 +743,7 @@ class FamilyShoppingViewModel(
         val pendingItems = (itemsState.value as? UiState.Success)?.data.orEmpty().filter { !it.checked }
         _hasSearchedStores.value = true
         _storeGroupsState.value = UiState.Loading
+        _livePromotionsState.value = UiState.Loading
         try {
             val storesResult = storesService.findNearbyStores(
                 latitude = loc.latitude,
@@ -737,17 +752,20 @@ class FamilyShoppingViewModel(
             )
             val stores = storesResult.getOrElse { err ->
                 Log.e(TAG, "Nearby stores search failed", err)
-                _storeGroupsState.value = UiState.Error(
-                    err.localizedMessage ?: "Errore nella ricerca dei negozi vicini."
-                )
+                val msg = err.localizedMessage ?: "Errore nella ricerca dei negozi vicini."
+                _storeGroupsState.value = UiState.Error(msg)
+                _livePromotionsState.value = UiState.Error(msg)
                 return
             }
             _rawNearbyPlaces.value = stores
 
             if (stores.isEmpty()) {
                 _storeGroupsState.value = UiState.Success(emptyList())
+                _livePromotionsState.value = UiState.Success(emptyList())
                 return
             }
+
+            launchLivePromotionsFetch(loc.label, stores, pendingItems)
 
             if (pendingItems.isEmpty()) {
                 val emptyMatches = stores.take(10).map { store ->
@@ -781,6 +799,59 @@ class FamilyShoppingViewModel(
                 e.localizedMessage ?: "Errore durante l'abbinamento prodotti e negozi."
             )
         }
+    }
+
+    private fun launchLivePromotionsFetch(
+        locationLabel: String,
+        stores: List<NearbyPlace>,
+        pendingItems: List<ShoppingItem>
+    ) {
+        livePromosJob?.cancel()
+        livePromosJob = viewModelScope.launch {
+            _livePromotionsState.value = UiState.Loading
+            try {
+                val promos = offersMatcher.fetchLiveNearbyPromotions(locationLabel, stores, pendingItems)
+                _livePromotionsState.value = UiState.Success(promos)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Live promotions fetch failed", e)
+                _livePromotionsState.value = UiState.Error(
+                    e.localizedMessage ?: "Impossibile caricare le offerte in corso."
+                )
+            }
+        }
+    }
+
+    fun refreshLivePromotions() {
+        val loc = _locationState.value
+        val stores = _rawNearbyPlaces.value
+        if (loc == null) {
+            _actionMessage.value = "Seleziona prima la posizione o usa il GPS."
+            return
+        }
+        if (stores.isEmpty()) {
+            searchNearbyStoresAndMatch()
+            return
+        }
+        val pendingItems = (itemsState.value as? UiState.Success)?.data.orEmpty().filter { !it.checked }
+        launchLivePromotionsFetch(loc.label, stores, pendingItems)
+    }
+
+    fun addPromotionToShoppingList(promo: LiveStorePromotion) {
+        val category = GroceryCategory.entries.firstOrNull {
+            it.label.equals(promo.category, ignoreCase = true) ||
+                promo.category.contains(it.label.substringBefore(" "), ignoreCase = true)
+        } ?: GroceryCategory.ALTRO
+        val note = "Offerta ${promo.store.name}: ${promo.promoBadge} (${promo.promoPriceLabel})"
+        addItem(
+            name = promo.productTitle,
+            quantity = 1L,
+            unit = "pz",
+            category = category,
+            note = note
+        )
+        _actionMessage.value = "\"${promo.productTitle}\" aggiunto alla lista!"
     }
 
     private fun applySortMode(
