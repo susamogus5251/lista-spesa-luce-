@@ -23,10 +23,12 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "StoreOffersMatcher"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val MATCH_CACHE_TTL_MS = 10 * 60 * 1000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -43,6 +45,9 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
 )
 
 class StoreOffersMatcherRepository {
+
+    private data class CachedMatch(val groups: List<StoreProductGroup>, val cachedAtMillis: Long)
+    private val matchCache = ConcurrentHashMap<String, CachedMatch>()
 
     private val storeMatchSchema = Schema.obj(
         properties = mapOf(
@@ -162,6 +167,17 @@ class StoreOffersMatcherRepository {
         if (stores.isEmpty() || pendingItems.isEmpty()) return emptyList()
 
         val candidateStores = stores.take(15)
+        val cacheKey = buildString {
+            append(candidateStores.joinToString(",") { it.osmId })
+            append("|")
+            append(pendingItems.sortedBy { it.name.lowercase() }.joinToString(",") { "${it.name}:${it.quantity}${it.unit}" })
+        }
+        val now = System.currentTimeMillis()
+        matchCache[cacheKey]?.let { cached ->
+            if (now - cached.cachedAtMillis < MATCH_CACHE_TTL_MS) {
+                return cached.groups
+            }
+        }
         val storesById = candidateStores.associateBy { it.osmId }
 
         val promptJson = JSONObject().apply {
@@ -272,10 +288,12 @@ class StoreOffersMatcherRepository {
             }
         }
 
-        return groups.sortedWith(
+        val sorted = groups.sortedWith(
             compareByDescending<StoreProductGroup> { it.matchedProducts.size }
                 .thenByDescending { it.offersCount }
                 .thenBy { it.store.distanceMeters }
         )
+        matchCache[cacheKey] = CachedMatch(sorted, System.currentTimeMillis())
+        return sorted
     }
 }

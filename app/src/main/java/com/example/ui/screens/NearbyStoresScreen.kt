@@ -26,6 +26,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Directions
@@ -70,6 +71,7 @@ import com.example.model.StoreMatchedProduct
 import com.example.model.StoreProductGroup
 import com.example.model.StoreSortMode
 import com.example.model.UiState
+import java.util.Locale
 
 @Composable
 fun NearbyStoresScreen(
@@ -83,7 +85,8 @@ fun NearbyStoresScreen(
     onSearchAddress: (String) -> Unit,
     onRadiusChange: (Int) -> Unit,
     onSortModeChange: (StoreSortMode) -> Unit,
-    onRefreshStores: () -> Unit
+    onRefreshStores: () -> Unit,
+    onShowFeedback: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     var addressQuery by remember { mutableStateOf("") }
@@ -308,7 +311,9 @@ fun NearbyStoresScreen(
                     }
                 } else {
                     LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("stores_lazy_column"),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -353,11 +358,22 @@ fun NearbyStoresScreen(
                             StoreMatchGroupCard(
                                 group = group,
                                 onOpenMap = {
-                                    val uri = Uri.parse(
+                                    val geoUri = Uri.parse(
                                         "geo:${group.store.latitude},${group.store.longitude}?q=${Uri.encode(group.store.name)}"
                                     )
-                                    val intent = Intent(Intent.ACTION_VIEW, uri)
-                                    runCatching { context.startActivity(intent) }
+                                    val geoIntent = Intent(Intent.ACTION_VIEW, geoUri)
+                                    val launchedGeo = runCatching { context.startActivity(geoIntent) }.isSuccess
+                                    if (!launchedGeo) {
+                                        val webUri = Uri.parse(
+                                            "https://www.openstreetmap.org/?mlat=${group.store.latitude}&mlon=${group.store.longitude}#map=17/${group.store.latitude}/${group.store.longitude}"
+                                        )
+                                        val webLaunched = runCatching {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, webUri))
+                                        }.isSuccess
+                                        if (!webLaunched) {
+                                            onShowFeedback("Nessuna app mappe o browser disponibile.")
+                                        }
+                                    }
                                 }
                             )
                         }
@@ -381,7 +397,7 @@ private fun StoreMatchGroupCard(
     val distanceLabel = if (store.distanceMeters < 1000) {
         "${store.distanceMeters} m"
     } else {
-        String.format("%.1f km", store.distanceMeters / 1000.0)
+        String.format(Locale.ITALIAN, "%.1f km", store.distanceMeters / 1000.0)
     }
 
     Card(
@@ -600,6 +616,7 @@ private fun InitialStoreDiscoveryPrompt(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -635,10 +652,14 @@ private fun InitialStoreDiscoveryPrompt(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.height(16.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             listOf("Milano", "Roma", "Torino").forEach { city ->
                 OutlinedButton(
-                    onClick = { onSearchDefaultCity(city) }
+                    onClick = { onSearchDefaultCity(city) },
+                    modifier = Modifier.testTag("quick_city_${city.lowercase()}")
                 ) {
                     Icon(
                         imageVector = Icons.Filled.LocationOn,

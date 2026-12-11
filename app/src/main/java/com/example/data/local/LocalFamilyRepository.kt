@@ -7,10 +7,12 @@ import com.example.model.FamilyActivity
 import com.example.model.FamilyMember
 import com.example.model.FamilyRoles
 import com.example.model.FamilySyncSnapshot
+import com.example.model.KnownPeer
 import com.example.model.LocalUserProfile
 import com.example.model.RemoteSyncEvents
 import com.example.model.ShoppingItem
 import kotlinx.coroutines.flow.Flow
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.UUID
 
@@ -22,6 +24,7 @@ class LocalFamilyRepository(
     private val memberDao = db.familyMemberDao()
     private val itemDao = db.shoppingItemDao()
     private val activityDao = db.familyActivityDao()
+    private val knownPeerDao = db.knownPeerDao()
 
     private val random = SecureRandom()
 
@@ -52,26 +55,32 @@ class LocalFamilyRepository(
 
         val cleanId = customProfileId?.trim()?.uppercase()?.replace(" ", "")
             ?.takeIf { it.isNotBlank() }
-            ?: generateUniqueProfileId()
+            ?: generatePairedProfileId(cleanName)
 
         require(cleanId.length >= 4) {
             "L'identificativo unico deve contenere almeno 4 caratteri."
         }
 
         val now = System.currentTimeMillis()
-        val profile = LocalUserProfile(
-            profileId = cleanId,
-            username = cleanName,
-            activeFamilyId = null,
-            isActive = true,
-            createdAtMillis = now,
-            updatedAtMillis = now
-        )
+        var savedProfile: LocalUserProfile? = null
         db.withTransaction {
+            val existing = profileDao.getProfileById(cleanId)
+            val profile = LocalUserProfile(
+                profileId = cleanId,
+                username = cleanName,
+                activeFamilyId = existing?.activeFamilyId,
+                isActive = true,
+                createdAtMillis = existing?.createdAtMillis ?: now,
+                updatedAtMillis = now
+            )
             profileDao.deactivateAllProfiles()
             profileDao.upsertProfile(profile)
+            if (existing != null && existing.username != cleanName) {
+                memberDao.updateUsernameAcrossFamilies(cleanId, cleanName, now)
+            }
+            savedProfile = profile
         }
-        profile
+        checkNotNull(savedProfile)
     }
 
     suspend fun activateExistingProfile(profile: LocalUserProfile): Result<Unit> = runCatching {
@@ -84,6 +93,10 @@ class LocalFamilyRepository(
                 )
             )
         }
+    }
+
+    suspend fun deleteLocalProfile(profileId: String): Result<Unit> = runCatching {
+        profileDao.deleteProfile(profileId)
     }
 
     suspend fun signOutToRegistration(): Result<Unit> = runCatching {
@@ -225,14 +238,16 @@ class LocalFamilyRepository(
             )
         }
         val remaining = memberDao.getAllMembersForSync(familyId).filter { !it.removed }
-        if (remaining.isNotEmpty()) {
-            val fam = familyDao.getFamilyById(familyId)
-            if (fam != null && fam.ownerProfileId == profileId) {
+        val fam = familyDao.getFamilyById(familyId)
+        if (fam != null) {
+            if (remaining.isNotEmpty() && fam.ownerProfileId == profileId) {
                 val nextOwner = remaining.firstOrNull { it.role == FamilyRoles.OWNER } ?: remaining.first()
                 familyDao.upsertFamily(fam.copy(ownerProfileId = nextOwner.profileId, updatedAtMillis = now))
                 if (nextOwner.role != FamilyRoles.OWNER) {
                     memberDao.upsertMember(nextOwner.copy(role = FamilyRoles.OWNER, updatedAtMillis = now))
                 }
+            } else if (remaining.isEmpty()) {
+                familyDao.upsertFamily(fam.copy(deleted = true, updatedAtMillis = now))
             }
         }
         profileDao.updateActiveFamily(profileId, null, now)
@@ -367,7 +382,57 @@ class LocalFamilyRepository(
         itemDao.upsertItems(tombstones)
     }
 
-    // P2P Synchronization Operations
+    // P2P Synchronization Operations & Battery/Data-Efficient Delta Helpers
+    suspend fun getKnownPeersForFamily(familyId: String): List<KnownPeer> =
+        knownPeerDao.getKnownPeersForFamily(familyId)
+
+    suspend fun getKnownPeer(endpointKey: String): KnownPeer? =
+        knownPeerDao.getKnownPeer(endpointKey)
+
+    suspend fun upsertKnownPeer(peer: KnownPeer) {
+        knownPeerDao.upsertKnownPeer(peer)
+    }
+
+    suspend fun updateKnownPeerSyncState(endpointKey: String, digest: String, syncedAtMillis: Long) {
+        knownPeerDao.updateSyncState(endpointKey, digest, syncedAtMillis)
+    }
+
+    suspend fun computeFamilyDigest(familyId: String): String? {
+        val family = familyDao.getFamilyById(familyId) ?: return null
+        val members = memberDao.getAllMembersForSync(familyId).sortedBy { it.id }
+        val items = itemDao.getAllItemsForSync(familyId).sortedBy { it.id }
+        val activities = activityDao.getActivitiesForSync(familyId).sortedBy { it.id }
+        val md = MessageDigest.getInstance("SHA-256")
+        md.update("F:${family.id}:${family.updatedAtMillis}:${family.deleted}:${family.inviteCode}".toByteArray())
+        members.forEach { m ->
+            md.update("|M:${m.id}:${m.updatedAtMillis}:${m.role}:${m.removed}:${m.username}".toByteArray())
+        }
+        items.forEach { it ->
+            md.update("|I:${it.id}:${it.updatedAtMillis}:${it.checked}:${it.deleted}:${it.quantity}:${it.name}".toByteArray())
+        }
+        activities.forEach { a ->
+            md.update("|A:${a.id}:${a.createdAtMillis}".toByteArray())
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }.take(24)
+    }
+
+    suspend fun buildDeltaSnapshot(familyId: String, sinceMillis: Long): FamilySyncSnapshot? {
+        if (sinceMillis <= 0L) return buildFamilySnapshot(familyId)
+        val family = familyDao.getFamilyById(familyId) ?: return null
+        val members = memberDao.getAllMembersForSync(familyId)
+            .filter { it.updatedAtMillis > sinceMillis }
+        val items = itemDao.getAllItemsForSync(familyId)
+            .filter { it.updatedAtMillis > sinceMillis }
+        val activities = activityDao.getActivitiesForSync(familyId)
+            .filter { it.createdAtMillis > sinceMillis }
+        return FamilySyncSnapshot(
+            family = family,
+            members = members,
+            items = items,
+            activities = activities
+        )
+    }
+
     suspend fun buildFamilySnapshot(familyId: String): FamilySyncSnapshot? {
         val family = familyDao.getFamilyById(familyId) ?: return null
         val members = memberDao.getAllMembersForSync(familyId)
@@ -379,6 +444,12 @@ class LocalFamilyRepository(
             items = items,
             activities = activities
         )
+    }
+
+    suspend fun findLocalFamilyByInviteCode(inviteCode: String): Family? {
+        val cleanCode = inviteCode.trim().uppercase()
+        if (cleanCode.isEmpty()) return null
+        return familyDao.findActiveFamilyByInviteCode(cleanCode)
     }
 
     suspend fun acceptJoinRequestLocally(
@@ -497,14 +568,29 @@ class LocalFamilyRepository(
         )
     }
 
-    fun generateUniqueProfileId(): String {
+    fun generateUniqueProfileId(): String = generatePairedProfileId("")
+
+    fun generateRandomProfileSuffix(): String {
         val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-        val suffix = buildString {
+        return buildString {
             repeat(6) {
                 append(alphabet[random.nextInt(alphabet.length)])
             }
         }
-        return "SPV-$suffix"
+    }
+
+    fun generatePairedProfileId(
+        username: String,
+        suffix: String = generateRandomProfileSuffix()
+    ): String {
+        val alphaPrefix = username
+            .uppercase()
+            .replace("[^A-Z0-9]".toRegex(), "")
+            .take(4)
+            .let { if (it.length >= 2) it else "SPV" }
+        val cleanSuffix = suffix.uppercase().replace("[^A-Z0-9]".toRegex(), "")
+            .ifBlank { generateRandomProfileSuffix() }
+        return "$alphaPrefix-$cleanSuffix"
     }
 
     private fun generateInviteCode(): String {

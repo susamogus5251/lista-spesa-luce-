@@ -8,9 +8,12 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.model.Family
 import com.example.model.FamilyActivity
 import com.example.model.FamilyMember
+import com.example.model.KnownPeer
 import com.example.model.LocalUserProfile
 import com.example.model.ShoppingItem
 import kotlinx.coroutines.flow.Flow
@@ -23,6 +26,9 @@ interface ProfileDao {
     @Query("SELECT * FROM local_profiles WHERE isActive = 1 LIMIT 1")
     suspend fun getActiveProfile(): LocalUserProfile?
 
+    @Query("SELECT * FROM local_profiles WHERE profileId = :profileId LIMIT 1")
+    suspend fun getProfileById(profileId: String): LocalUserProfile?
+
     @Query("SELECT * FROM local_profiles ORDER BY updatedAtMillis DESC")
     fun observeAllProfiles(): Flow<List<LocalUserProfile>>
 
@@ -31,6 +37,9 @@ interface ProfileDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertProfile(profile: LocalUserProfile)
+
+    @Query("DELETE FROM local_profiles WHERE profileId = :profileId")
+    suspend fun deleteProfile(profileId: String)
 
     @Query("UPDATE local_profiles SET activeFamilyId = :familyId, updatedAtMillis = :updatedAt WHERE profileId = :profileId")
     suspend fun updateActiveFamily(profileId: String, familyId: String?, updatedAt: Long)
@@ -115,15 +124,34 @@ interface FamilyActivityDao {
     suspend fun insertActivities(activities: List<FamilyActivity>)
 }
 
+@Dao
+interface KnownPeerDao {
+    @Query("SELECT * FROM known_peers WHERE familyId = :familyId ORDER BY lastSeenMillis DESC")
+    suspend fun getKnownPeersForFamily(familyId: String): List<KnownPeer>
+
+    @Query("SELECT * FROM known_peers WHERE endpointKey = :endpointKey LIMIT 1")
+    suspend fun getKnownPeer(endpointKey: String): KnownPeer?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertKnownPeer(peer: KnownPeer)
+
+    @Query("UPDATE known_peers SET lastSyncedDigest = :digest, lastSyncedAtMillis = :syncedAtMillis, lastSeenMillis = :syncedAtMillis WHERE endpointKey = :endpointKey")
+    suspend fun updateSyncState(endpointKey: String, digest: String, syncedAtMillis: Long)
+
+    @Query("DELETE FROM known_peers WHERE familyId = :familyId")
+    suspend fun clearPeersForFamily(familyId: String)
+}
+
 @Database(
     entities = [
         LocalUserProfile::class,
         Family::class,
         FamilyMember::class,
         ShoppingItem::class,
-        FamilyActivity::class
+        FamilyActivity::class,
+        KnownPeer::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -132,10 +160,33 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun familyMemberDao(): FamilyMemberDao
     abstract fun shoppingItemDao(): ShoppingItemDao
     abstract fun familyActivityDao(): FamilyActivityDao
+    abstract fun knownPeerDao(): KnownPeerDao
 
     companion object {
         @Volatile
         private var INSTANCE: AppDatabase? = null
+
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `known_peers` (
+                        `endpointKey` TEXT NOT NULL,
+                        `profileId` TEXT NOT NULL,
+                        `username` TEXT NOT NULL,
+                        `familyId` TEXT NOT NULL,
+                        `familyName` TEXT,
+                        `hostAddress` TEXT NOT NULL,
+                        `port` INTEGER NOT NULL,
+                        `lastSyncedDigest` TEXT,
+                        `lastSyncedAtMillis` INTEGER NOT NULL,
+                        `lastSeenMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`endpointKey`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
 
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
@@ -143,7 +194,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "spesavicino_p2p.db"
-                ).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2).build().also { INSTANCE = it }
             }
         }
     }

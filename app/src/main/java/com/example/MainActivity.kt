@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -25,24 +26,47 @@ import com.example.data.local.AppDatabase
 import com.example.data.local.LocalFamilyRepository
 import com.example.firebase.configureAppCheck
 import com.example.notifications.FamilyNotificationHelper
+import com.example.p2p.InviteLinkCodec
 import com.example.ui.screens.MainAppScreen
 import com.example.ui.screens.ProfileRegistrationScreen
 import com.example.ui.theme.SpesaVicinoTheme
 import com.example.viewmodel.FamilyShoppingViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 
 class MainActivity : ComponentActivity() {
+
+    private val pendingInviteLink = MutableStateFlow<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         // STEP 1: Configure App Check for Firebase AI Logic before any UI or ViewModels
         configureAppCheck(this, intent)
+        extractInviteLink(intent)
 
         enableEdgeToEdge()
         setContent {
+            val inviteLink by pendingInviteLink.collectAsStateWithLifecycle()
             SpesaVicinoTheme {
-                AppNavigation()
+                AppNavigation(
+                    pendingInviteLink = inviteLink,
+                    onConsumePendingInviteLink = { pendingInviteLink.value = null }
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractInviteLink(intent)
+    }
+
+    private fun extractInviteLink(intent: Intent?) {
+        val dataString = intent?.data?.toString() ?: return
+        if (InviteLinkCodec.parse(dataString) != null) {
+            pendingInviteLink.value = dataString
         }
     }
 }
@@ -54,7 +78,10 @@ private sealed interface ProfileGateState {
 }
 
 @Composable
-fun AppNavigation() {
+fun AppNavigation(
+    pendingInviteLink: String? = null,
+    onConsumePendingInviteLink: () -> Unit = {}
+) {
     val context = LocalContext.current
     val repository = remember(context) {
         LocalFamilyRepository(AppDatabase.getInstance(context))
@@ -78,16 +105,23 @@ fun AppNavigation() {
         }
 
         is ProfileGateState.Unregistered -> {
-            val initialId = remember { repository.generateUniqueProfileId() }
+            val initialSuffix = remember { repository.generateRandomProfileSuffix() }
             ProfileRegistrationScreen(
                 existingProfiles = existingProfiles,
-                generatedProfileId = initialId,
-                onRegenerateId = { repository.generateUniqueProfileId() },
+                initialSuffix = initialSuffix,
+                hasPendingInvite = pendingInviteLink != null,
+                onGenerateSuffix = { repository.generateRandomProfileSuffix() },
+                onFormatPairedId = { username, suffix ->
+                    repository.generatePairedProfileId(username, suffix)
+                },
                 onRegisterProfile = { username, profileId ->
                     repository.registerOrActivateProfile(username, profileId)
                 },
                 onSelectExistingProfile = { profile ->
                     repository.activateExistingProfile(profile)
+                },
+                onDeleteProfile = { profileId ->
+                    repository.deleteLocalProfile(profileId)
                 }
             )
         }
@@ -113,7 +147,11 @@ fun AppNavigation() {
                         }
                     }
                 )
-                MainAppScreen(viewModel = viewModel)
+                MainAppScreen(
+                    viewModel = viewModel,
+                    pendingInviteLink = pendingInviteLink,
+                    onConsumePendingInviteLink = onConsumePendingInviteLink
+                )
             }
         }
     }

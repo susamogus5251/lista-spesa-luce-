@@ -2,11 +2,15 @@ package com.example.viewmodel
 
 import android.content.Context
 import android.util.Log
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.NearbyStoresService
 import com.example.data.StoreOffersMatcherRepository
 import com.example.data.local.LocalFamilyRepository
+import com.example.model.BackgroundSyncConfig
 import com.example.model.DiscoveredPeer
 import com.example.model.Family
 import com.example.model.FamilyActivity
@@ -24,9 +28,13 @@ import com.example.model.StoreProductGroup
 import com.example.model.StoreSortMode
 import com.example.model.UiState
 import com.example.notifications.FamilyNotificationHelper
+import com.example.p2p.InviteLinkCodec
 import com.example.p2p.PeerToPeerSyncManager
+import com.example.sync.BackgroundSyncScheduler
+import com.example.sync.SyncPreferences
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -56,12 +64,15 @@ class FamilyShoppingViewModel(
     initialProfile: LocalUserProfile
 ) : ViewModel() {
 
+    private val applicationContext = appContext.applicationContext
+    private val syncPrefs = SyncPreferences(applicationContext)
+
     private val remoteSyncEventsFlow = MutableSharedFlow<Pair<String, RemoteSyncEvents>>(
         extraBufferCapacity = 32
     )
 
     private val p2pManager = PeerToPeerSyncManager(
-        context = appContext,
+        context = applicationContext,
         repository = repository,
         onRemoteSyncEvents = { familyId, events ->
             remoteSyncEventsFlow.tryEmit(familyId to events)
@@ -196,14 +207,41 @@ class FamilyShoppingViewModel(
     private val _hasSearchedStores = MutableStateFlow(false)
     val hasSearchedStores: StateFlow<Boolean> = _hasSearchedStores.asStateFlow()
 
+    private val _backgroundSyncConfig = MutableStateFlow(syncPrefs.getConfig())
+    val backgroundSyncConfig: StateFlow<BackgroundSyncConfig> = _backgroundSyncConfig.asStateFlow()
+
+    private var storeSearchJob: Job? = null
+
+    private val appLifecycleObserver = object : DefaultLifecycleObserver {
+        override fun onStart(owner: LifecycleOwner) {
+            p2pManager.setAppForeground(true)
+            _backgroundSyncConfig.value = syncPrefs.getConfig()
+        }
+
+        override fun onStop(owner: LifecycleOwner) {
+            p2pManager.setAppForeground(false)
+            if (activeFamily.value != null) {
+                BackgroundSyncScheduler.scheduleDeferredPendingSync(applicationContext)
+            }
+        }
+    }
+
     init {
         p2pManager.start(initialProfile, activeFamily.value)
+        BackgroundSyncScheduler.syncScheduleWithPreferences(applicationContext)
+
+        runCatching {
+            ProcessLifecycleOwner.get().lifecycle.addObserver(appLifecycleObserver)
+        }
 
         viewModelScope.launch {
             combine(activeProfile, activeFamily) { profile, family ->
                 profile to family
             }.collect { (profile, family) ->
                 p2pManager.updateActiveState(profile, family)
+                if (family != null) {
+                    BackgroundSyncScheduler.syncScheduleWithPreferences(applicationContext)
+                }
             }
         }
 
@@ -215,6 +253,9 @@ class FamilyShoppingViewModel(
     }
 
     override fun onCleared() {
+        runCatching {
+            ProcessLifecycleOwner.get().lifecycle.removeObserver(appLifecycleObserver)
+        }
         p2pManager.shutdown()
         super.onCleared()
     }
@@ -292,8 +333,49 @@ class FamilyShoppingViewModel(
         }
     }
 
+    fun setBackgroundSyncEnabled(enabled: Boolean) {
+        syncPrefs.setBackgroundSyncEnabled(enabled)
+        _backgroundSyncConfig.value = syncPrefs.getConfig()
+        BackgroundSyncScheduler.syncScheduleWithPreferences(applicationContext)
+        _actionMessage.value = if (enabled) {
+            "Sincronizzazione in background attivata (risparmio batteria e solo Wi-Fi)."
+        } else {
+            "Sincronizzazione in background disattivata."
+        }
+    }
+
+    fun setWifiOnlyBackgroundSync(wifiOnly: Boolean) {
+        syncPrefs.setWifiOnly(wifiOnly)
+        _backgroundSyncConfig.value = syncPrefs.getConfig()
+        BackgroundSyncScheduler.syncScheduleWithPreferences(applicationContext)
+        _actionMessage.value = if (wifiOnly) {
+            "Sync in background limitata solo al Wi-Fi (0 dati mobili)."
+        } else {
+            "Sync in background consentita su qualsiasi rete disponibile."
+        }
+    }
+
+    fun ensureP2pRunning() {
+        p2pManager.start(activeProfile.value, activeFamily.value)
+        _backgroundSyncConfig.value = syncPrefs.getConfig()
+    }
+
+    fun buildActiveInviteLink(): String? {
+        val family = activeFamily.value ?: return null
+        val status = p2pStatus.value
+        return InviteLinkCodec.buildInviteLink(
+            family = family,
+            hostAddress = status.localIpAddress,
+            port = status.localPort,
+            ownerProfileId = activeProfile.value.profileId
+        )
+    }
+
     fun switchOrRegisterProfile() {
         viewModelScope.launch {
+            _liveAlert.value = null
+            _actionMessage.value = null
+            BackgroundSyncScheduler.cancelAll(applicationContext)
             p2pManager.stop()
             repository.signOutToRegistration()
         }
@@ -301,6 +383,7 @@ class FamilyShoppingViewModel(
 
     // Family Management
     fun createFamily(name: String) {
+        if (_isBusy.value) return
         val profile = activeProfile.value
         viewModelScope.launch {
             _isBusy.value = true
@@ -311,7 +394,7 @@ class FamilyShoppingViewModel(
             )
             _isBusy.value = false
             result.onSuccess { family ->
-                _actionMessage.value = "Famiglia \"${family.name}\" creata! Codice P2P: ${family.inviteCode}"
+                _actionMessage.value = "Famiglia \"${family.name}\" creata! Link di invito pronto."
             }.onFailure { err ->
                 _actionMessage.value = err.localizedMessage ?: "Impossibile creare la famiglia."
             }
@@ -412,7 +495,28 @@ class FamilyShoppingViewModel(
         joinFamilyByHostAndCode(peer.hostAddress, peer.port, inviteCode)
     }
 
+    fun joinFamilyByInviteLink(rawInput: String) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = p2pManager.joinViaInviteLink(rawInput)
+            _isBusy.value = false
+            result.onSuccess { snapshot ->
+                _actionMessage.value = "Unito alla lista \"${snapshot.family.name}\"!"
+            }.onFailure { err ->
+                _actionMessage.value = err.localizedMessage ?: "Connessione tramite link non riuscita."
+            }
+        }
+    }
+
+    fun handleIncomingInviteLink(rawLink: String) {
+        if (InviteLinkCodec.parse(rawLink) != null) {
+            joinFamilyByInviteLink(rawLink)
+        }
+    }
+
     fun joinFamilyByHostAndCode(host: String, port: Int, inviteCode: String) {
+        if (_isBusy.value) return
         viewModelScope.launch {
             _isBusy.value = true
             val result = p2pManager.requestJoinFamilyViaPeer(host, port, inviteCode)
@@ -426,14 +530,15 @@ class FamilyShoppingViewModel(
     }
 
     fun connectManualPeer(host: String, port: Int) {
+        if (_isBusy.value) return
         viewModelScope.launch {
             _isBusy.value = true
             val result = p2pManager.addManualPeerAndSync(host, port, activeFamily.value?.id)
             _isBusy.value = false
             result.onSuccess { peer ->
-                _actionMessage.value = "Connesso a ${peer.username} (${peer.endpointKey})"
+                _actionMessage.value = "Connesso a ${peer.username}"
             }.onFailure { err ->
-                _actionMessage.value = err.localizedMessage ?: "Dispositivo non raggiungibile su $host:$port."
+                _actionMessage.value = err.localizedMessage ?: "Dispositivo non raggiungibile."
             }
         }
     }
@@ -443,6 +548,7 @@ class FamilyShoppingViewModel(
             _actionMessage.value = "Seleziona prima una famiglia da sincronizzare."
             return
         }
+        if (_isBusy.value) return
         viewModelScope.launch {
             _isBusy.value = true
             val count = p2pManager.syncFamilyWithAllPeers(family.id)
@@ -450,9 +556,14 @@ class FamilyShoppingViewModel(
             _actionMessage.value = if (count > 0) {
                 "Sincronizzazione P2P completata con $count dispositivi."
             } else {
-                "Nessun familiare P2P raggiungibile al momento sulla rete locale."
+                "Nessun familiare P2P raggiungibile al momento sulla rete Wi-Fi locale."
             }
         }
+    }
+
+    private fun scheduleSyncAfterMutation(familyId: String) {
+        p2pManager.triggerImmediateSync(familyId)
+        BackgroundSyncScheduler.scheduleDeferredPendingSync(applicationContext)
     }
 
     // Shopping List Operations
@@ -479,7 +590,7 @@ class FamilyShoppingViewModel(
                 actorProfileId = profile.profileId,
                 actorName = profile.username
             ).onSuccess {
-                p2pManager.triggerImmediateSync(family.id)
+                scheduleSyncAfterMutation(family.id)
             }.onFailure { err ->
                 _actionMessage.value = err.localizedMessage ?: "Errore nell'aggiunta dell'articolo."
             }
@@ -492,7 +603,7 @@ class FamilyShoppingViewModel(
         viewModelScope.launch {
             repository.toggleItemChecked(item, profile.profileId, profile.username)
                 .onSuccess {
-                    p2pManager.triggerImmediateSync(family.id)
+                    scheduleSyncAfterMutation(family.id)
                 }
                 .onFailure { err ->
                     _actionMessage.value = err.localizedMessage ?: "Errore nell'aggiornamento."
@@ -518,7 +629,7 @@ class FamilyShoppingViewModel(
                 category = category.label,
                 note = note
             ).onSuccess {
-                p2pManager.triggerImmediateSync(family.id)
+                scheduleSyncAfterMutation(family.id)
             }.onFailure { err ->
                 _actionMessage.value = err.localizedMessage ?: "Modifica non riuscita."
             }
@@ -531,7 +642,7 @@ class FamilyShoppingViewModel(
         viewModelScope.launch {
             repository.deleteItem(item, profile.profileId, profile.username)
                 .onSuccess {
-                    p2pManager.triggerImmediateSync(family.id)
+                    scheduleSyncAfterMutation(family.id)
                 }
                 .onFailure { err ->
                     _actionMessage.value = err.localizedMessage ?: "Eliminazione non riuscita."
@@ -546,7 +657,7 @@ class FamilyShoppingViewModel(
         viewModelScope.launch {
             repository.clearCheckedItems(items)
                 .onSuccess {
-                    p2pManager.triggerImmediateSync(family.id)
+                    scheduleSyncAfterMutation(family.id)
                     _actionMessage.value = "Rimossi ${items.size} articoli già presi."
                 }
                 .onFailure { err ->
@@ -570,13 +681,14 @@ class FamilyShoppingViewModel(
     }
 
     fun loadLocationFromGps() {
-        viewModelScope.launch {
+        storeSearchJob?.cancel()
+        storeSearchJob = viewModelScope.launch {
             _storeGroupsState.value = UiState.Loading
             _hasSearchedStores.value = true
             val locResult = storesService.fetchCurrentDeviceLocation()
             locResult.onSuccess { loc ->
                 _locationState.value = loc
-                searchNearbyStoresAndMatch()
+                executeStoreSearch(loc)
             }.onFailure { err ->
                 _storeGroupsState.value = UiState.Error(
                     err.localizedMessage ?: "Posizione non disponibile."
@@ -586,13 +698,14 @@ class FamilyShoppingViewModel(
     }
 
     fun searchLocationByQuery(query: String) {
-        viewModelScope.launch {
+        storeSearchJob?.cancel()
+        storeSearchJob = viewModelScope.launch {
             _storeGroupsState.value = UiState.Loading
             _hasSearchedStores.value = true
             val locResult = storesService.searchLocationByQuery(query)
             locResult.onSuccess { loc ->
                 _locationState.value = loc
-                searchNearbyStoresAndMatch()
+                executeStoreSearch(loc)
             }.onFailure { err ->
                 _storeGroupsState.value = UiState.Error(
                     err.localizedMessage ?: "Località non trovata."
@@ -606,63 +719,67 @@ class FamilyShoppingViewModel(
             _actionMessage.value = "Seleziona prima una posizione o usa il GPS."
             return
         }
+        storeSearchJob?.cancel()
+        storeSearchJob = viewModelScope.launch {
+            executeStoreSearch(loc)
+        }
+    }
+
+    private suspend fun executeStoreSearch(loc: LocationState) {
         val pendingItems = (itemsState.value as? UiState.Success)?.data.orEmpty().filter { !it.checked }
-
-        viewModelScope.launch {
-            _hasSearchedStores.value = true
-            _storeGroupsState.value = UiState.Loading
-            try {
-                val storesResult = storesService.findNearbyStores(
-                    latitude = loc.latitude,
-                    longitude = loc.longitude,
-                    radiusMeters = _searchRadiusMeters.value
-                )
-                val stores = storesResult.getOrElse { err ->
-                    Log.e(TAG, "Nearby stores search failed", err)
-                    _storeGroupsState.value = UiState.Error(
-                        err.localizedMessage ?: "Errore nella ricerca dei negozi vicini."
-                    )
-                    return@launch
-                }
-                _rawNearbyPlaces.value = stores
-
-                if (stores.isEmpty()) {
-                    _storeGroupsState.value = UiState.Success(emptyList())
-                    return@launch
-                }
-
-                if (pendingItems.isEmpty()) {
-                    val emptyMatches = stores.take(10).map { store ->
-                        StoreProductGroup(
-                            store = store,
-                            matchedProducts = emptyList(),
-                            missingItemNames = emptyList(),
-                            totalRequestedItems = 0,
-                            offersCount = 0,
-                            storeSummaryNote = "Aggiungi articoli alla lista per vedere quanti prodotti diversi puoi prendere qui."
-                        )
-                    }
-                    _storeGroupsState.value = UiState.Success(emptyMatches)
-                    return@launch
-                }
-
-                val matchedGroups = offersMatcher.matchItemsToNearbyStores(stores, pendingItems)
-                _storeGroupsState.value = UiState.Success(
-                    applySortMode(matchedGroups, _storeSortMode.value)
-                )
-            } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "Store matching timed out", e)
+        _hasSearchedStores.value = true
+        _storeGroupsState.value = UiState.Loading
+        try {
+            val storesResult = storesService.findNearbyStores(
+                latitude = loc.latitude,
+                longitude = loc.longitude,
+                radiusMeters = _searchRadiusMeters.value
+            )
+            val stores = storesResult.getOrElse { err ->
+                Log.e(TAG, "Nearby stores search failed", err)
                 _storeGroupsState.value = UiState.Error(
-                    "L'analisi dei negozi e delle offerte ha impiegato troppo tempo. Riprova."
+                    err.localizedMessage ?: "Errore nella ricerca dei negozi vicini."
                 )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Store matching failed", e)
-                _storeGroupsState.value = UiState.Error(
-                    e.localizedMessage ?: "Errore durante l'abbinamento prodotti e negozi."
-                )
+                return
             }
+            _rawNearbyPlaces.value = stores
+
+            if (stores.isEmpty()) {
+                _storeGroupsState.value = UiState.Success(emptyList())
+                return
+            }
+
+            if (pendingItems.isEmpty()) {
+                val emptyMatches = stores.take(10).map { store ->
+                    StoreProductGroup(
+                        store = store,
+                        matchedProducts = emptyList(),
+                        missingItemNames = emptyList(),
+                        totalRequestedItems = 0,
+                        offersCount = 0,
+                        storeSummaryNote = "Aggiungi articoli alla lista per vedere quanti prodotti diversi puoi prendere qui."
+                    )
+                }
+                _storeGroupsState.value = UiState.Success(emptyMatches)
+                return
+            }
+
+            val matchedGroups = offersMatcher.matchItemsToNearbyStores(stores, pendingItems)
+            _storeGroupsState.value = UiState.Success(
+                applySortMode(matchedGroups, _storeSortMode.value)
+            )
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Store matching timed out", e)
+            _storeGroupsState.value = UiState.Error(
+                "L'analisi dei negozi e delle offerte ha impiegato troppo tempo. Riprova."
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Store matching failed", e)
+            _storeGroupsState.value = UiState.Error(
+                e.localizedMessage ?: "Errore durante l'abbinamento prodotti e negozi."
+            )
         }
     }
 

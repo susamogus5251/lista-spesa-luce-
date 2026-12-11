@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,9 +29,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FamilyRestroom
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Sync
@@ -53,6 +57,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,11 +68,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -78,6 +83,7 @@ import com.example.model.GroceryCategory
 import com.example.model.P2pNodeStatus
 import com.example.model.ShoppingItem
 import com.example.model.UiState
+import com.example.p2p.InviteLinkCodec
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -91,6 +97,7 @@ fun ShoppingListScreen(
     isBusy: Boolean,
     onSelectCategoryFilter: (String?) -> Unit,
     onCreateFamily: (String) -> Unit,
+    onJoinByInviteLink: (String) -> Unit,
     onJoinFamilyByHost: (host: String, port: Int, inviteCode: String) -> Unit,
     onSyncNow: () -> Unit,
     onAddItem: (name: String, qty: Long, unit: String, category: GroceryCategory, note: String?) -> Unit,
@@ -110,12 +117,19 @@ fun ShoppingListScreen(
             discoveredPeers = discoveredPeers,
             p2pStatus = p2pStatus,
             onCreateFamily = onCreateFamily,
+            onJoinByInviteLink = onJoinByInviteLink,
             onJoinFamilyByHost = onJoinFamilyByHost
         )
         return
     }
 
     val allItems = (itemsUi as? UiState.Success)?.data.orEmpty()
+    LaunchedEffect(allItems, selectedCategoryFilter) {
+        if (selectedCategoryFilter != null && allItems.none { it.category == selectedCategoryFilter }) {
+            onSelectCategoryFilter(null)
+        }
+    }
+
     val pendingItems = allItems.filter { !it.checked }
     val checkedItems = allItems.filter { it.checked }
     val filteredItems = if (selectedCategoryFilter == null) {
@@ -146,7 +160,12 @@ fun ShoppingListScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.clickable(onClick = onSyncNow)
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(onClick = onSyncNow)
+                                .padding(vertical = 4.dp, horizontal = 2.dp)
+                                .testTag("header_sync_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Sync,
@@ -541,6 +560,7 @@ private fun EmptyShoppingState(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -600,12 +620,13 @@ private fun FamilyOnboardingSection(
     discoveredPeers: List<DiscoveredPeer>,
     p2pStatus: P2pNodeStatus,
     onCreateFamily: (String) -> Unit,
+    onJoinByInviteLink: (String) -> Unit,
     onJoinFamilyByHost: (host: String, port: Int, inviteCode: String) -> Unit
 ) {
+    val context = LocalContext.current
     var familyName by remember { mutableStateOf("Famiglia") }
-    var inviteCode by remember { mutableStateOf("") }
-    var hostInput by remember { mutableStateOf("") }
-    var portInput by remember { mutableStateOf("") }
+    var inviteInput by remember { mutableStateOf("") }
+    var selectedPeer by remember { mutableStateOf<DiscoveredPeer?>(null) }
 
     Column(
         modifier = Modifier
@@ -622,12 +643,12 @@ private fun FamilyOnboardingSection(
             modifier = Modifier.size(52.dp)
         )
         Text(
-            text = "Configura la tua Famiglia P2P",
+            text = "Configura la tua Famiglia",
             style = MaterialTheme.typography.headlineSmall,
             color = MaterialTheme.colorScheme.onBackground
         )
         Text(
-            text = "Nessun server centrale: crea una lista familiare sul tuo dispositivo oppure collegati direttamente a un familiare sulla rete locale.",
+            text = "Crea una nuova lista familiare sul tuo dispositivo oppure incolla il link di invito ricevuto da un familiare.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -675,13 +696,13 @@ private fun FamilyOnboardingSection(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
-                        imageVector = Icons.Filled.WifiTethering,
+                        imageVector = Icons.Filled.Link,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Unisciti a un familiare vicino (P2P)", style = MaterialTheme.typography.titleMedium)
+                    Text("Unisciti tramite link di invito", style = MaterialTheme.typography.titleMedium)
                 }
 
                 Text(
@@ -693,20 +714,18 @@ private fun FamilyOnboardingSection(
                 val familyPeers = discoveredPeers.filter { !it.familyName.isNullOrBlank() }
                 if (familyPeers.isNotEmpty()) {
                     Text(
-                        text = "Dispositivi trovati in rete locale (tocca per compilare):",
+                        text = "Famiglie rilevate sullo stesso Wi-Fi:",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
                     familyPeers.forEach { peer ->
+                        val isSelected = selectedPeer?.endpointKey == peer.endpointKey
                         Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
-                                    hostInput = peer.hostAddress
-                                    portInput = peer.port.toString()
-                                }
+                                .clickable { selectedPeer = if (isSelected) null else peer }
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -720,13 +739,13 @@ private fun FamilyOnboardingSection(
                                         fontWeight = FontWeight.SemiBold
                                     )
                                     Text(
-                                        text = "${peer.hostAddress}:${peer.port} (${peer.profileId})",
+                                        text = "ID: ${peer.profileId}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                                 Text(
-                                    text = "Seleziona",
+                                    text = if (isSelected) "Selezionato" else "Seleziona",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -735,52 +754,51 @@ private fun FamilyOnboardingSection(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = hostInput,
-                        onValueChange = { hostInput = it },
-                        label = { Text("IP familiare") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .weight(1.5f)
-                            .testTag("onboarding_peer_ip_input")
-                    )
-                    OutlinedTextField(
-                        value = portInput,
-                        onValueChange = { portInput = it.filter { ch -> ch.isDigit() }.take(5) },
-                        label = { Text("Porta") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("onboarding_peer_port_input")
-                    )
-                }
-
                 OutlinedTextField(
-                    value = inviteCode,
-                    onValueChange = { inviteCode = it.uppercase().take(8) },
-                    label = { Text("Codice invito (es. A7K9P2)") },
+                    value = inviteInput,
+                    onValueChange = { inviteInput = it },
+                    label = { Text("Incolla link di invito o codice") },
+                    placeholder = { Text("spesavicino://invite?... oppure A7K9P2") },
                     singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("onboarding_invite_code_input")
-                )
-
-                val parsedPort = portInput.toIntOrNull()
-                OutlinedButton(
-                    onClick = {
-                        if (parsedPort != null) {
-                            onJoinFamilyByHost(hostInput.trim(), parsedPort, inviteCode)
+                    trailingIcon = {
+                        IconButton(
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                val pasted = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                                if (pasted.isNotBlank()) {
+                                    inviteInput = pasted.trim()
+                                }
+                            },
+                            modifier = Modifier.testTag("onboarding_paste_link_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ContentPaste,
+                                contentDescription = "Incolla link di invito"
+                            )
                         }
                     },
-                    enabled = !isBusy && hostInput.isNotBlank() && parsedPort != null && inviteCode.trim().length >= 6,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("onboarding_invite_link_input")
+                )
+
+                val parsed = InviteLinkCodec.parse(inviteInput)
+                OutlinedButton(
+                    onClick = {
+                        val peer = selectedPeer
+                        if (peer != null && parsed != null && parsed.host == null) {
+                            onJoinFamilyByHost(peer.hostAddress, peer.port, parsed.inviteCode)
+                        } else {
+                            onJoinByInviteLink(inviteInput)
+                        }
+                    },
+                    enabled = !isBusy && parsed != null,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
                         .testTag("onboarding_join_family_button")
                 ) {
-                    Text("Connetti e unisciti in P2P")
+                    Text("Unisciti con link")
                 }
             }
         }
@@ -806,6 +824,7 @@ fun ItemEditorSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {

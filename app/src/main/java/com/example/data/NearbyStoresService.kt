@@ -21,6 +21,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.math.atan2
@@ -29,7 +30,14 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+private const val CACHE_TTL_MS = 10 * 60 * 1000L
+
 class NearbyStoresService(private val context: Context) {
+
+    private data class CachedEntry<T>(val value: T, val cachedAtMillis: Long)
+
+    private val geocodeCache = ConcurrentHashMap<String, CachedEntry<LocationState>>()
+    private val storesCache = ConcurrentHashMap<String, CachedEntry<List<NearbyPlace>>>()
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -106,6 +114,13 @@ class NearbyStoresService(private val context: Context) {
         try {
             val clean = query.trim()
             require(clean.isNotEmpty()) { "Inserisci una città o un indirizzo." }
+            val cacheKey = clean.lowercase(Locale.ROOT)
+            val now = System.currentTimeMillis()
+            geocodeCache[cacheKey]?.let { entry ->
+                if (now - entry.cachedAtMillis < CACHE_TTL_MS) {
+                    return@withContext Result.success(entry.value)
+                }
+            }
             val encoded = URLEncoder.encode(clean, "UTF-8")
             val url = "https://nominatim.openstreetmap.org/search?q=$encoded&format=json&limit=1&addressdetails=1"
             val request = Request.Builder()
@@ -138,14 +153,14 @@ class NearbyStoresService(private val context: Context) {
                     .trim()
                     .ifBlank { clean }
 
-                Result.success(
-                    LocationState(
-                        latitude = lat,
-                        longitude = lon,
-                        label = displayName,
-                        isFromGps = false
-                    )
+                val loc = LocationState(
+                    latitude = lat,
+                    longitude = lon,
+                    label = displayName,
+                    isFromGps = false
                 )
+                geocodeCache[cacheKey] = CachedEntry(loc, System.currentTimeMillis())
+                Result.success(loc)
             }
         } catch (e: CancellationException) {
             throw e
@@ -160,8 +175,15 @@ class NearbyStoresService(private val context: Context) {
         radiusMeters: Int = 2500
     ): Result<List<NearbyPlace>> = withContext(Dispatchers.IO) {
         val safeRadius = radiusMeters.coerceIn(500, 8000)
+        val cacheKey = "${String.format(Locale.US, "%.3f,%.3f", latitude, longitude)}:$safeRadius"
+        val now = System.currentTimeMillis()
+        storesCache[cacheKey]?.let { entry ->
+            if (now - entry.cachedAtMillis < CACHE_TTL_MS) {
+                return@withContext Result.success(entry.value)
+            }
+        }
         val overpassQuery = """
-            [out:json][timeout:20];
+            [out:json][timeout:15];
             (
               node["shop"~"^(supermarket|convenience|greengrocer|bakery|butcher|seafood|cheese|dairy|deli|organic|chemist|department_store|wholesale)$"](around:$safeRadius,$latitude,$longitude);
               way["shop"~"^(supermarket|convenience|greengrocer|bakery|butcher|seafood|cheese|dairy|deli|organic|chemist|department_store|wholesale)$"](around:$safeRadius,$latitude,$longitude);
@@ -195,6 +217,7 @@ class NearbyStoresService(private val context: Context) {
                     val json = JSONObject(body)
                     val elements = json.optJSONArray("elements") ?: JSONArray()
                     val places = parseOverpassElements(elements, latitude, longitude)
+                    storesCache[cacheKey] = CachedEntry(places, System.currentTimeMillis())
                     return@withContext Result.success(places)
                 }
             } catch (e: CancellationException) {

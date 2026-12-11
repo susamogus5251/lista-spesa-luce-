@@ -108,6 +108,20 @@ data class FamilyActivity(
     val createdAtMillis: Long = System.currentTimeMillis()
 )
 
+@Entity(tableName = "known_peers")
+data class KnownPeer(
+    @PrimaryKey val endpointKey: String,
+    val profileId: String,
+    val username: String,
+    val familyId: String,
+    val familyName: String? = null,
+    val hostAddress: String,
+    val port: Int,
+    val lastSyncedDigest: String? = null,
+    val lastSyncedAtMillis: Long = 0L,
+    val lastSeenMillis: Long = System.currentTimeMillis()
+)
+
 // Peer-to-Peer Domain Models
 data class DiscoveredPeer(
     val serviceName: String,
@@ -129,7 +143,16 @@ data class P2pNodeStatus(
     val localIpAddress: String? = null,
     val localPort: Int = 0,
     val statusMessage: String = "Inizializzazione rete P2P...",
-    val lastSyncMillis: Long? = null
+    val lastSyncMillis: Long? = null,
+    val isAppInForeground: Boolean = true,
+    val skippedNoChangeSyncs: Int = 0,
+    val estimatedBytesSaved: Long = 0L
+)
+
+data class BackgroundSyncConfig(
+    val enabled: Boolean = true,
+    val wifiOnly: Boolean = true,
+    val lastBackgroundSyncMillis: Long? = null
 )
 
 data class FamilySyncSnapshot(

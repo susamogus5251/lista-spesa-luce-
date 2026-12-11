@@ -78,7 +78,9 @@ enum class AppTab(
 
 @Composable
 fun MainAppScreen(
-    viewModel: FamilyShoppingViewModel
+    viewModel: FamilyShoppingViewModel,
+    pendingInviteLink: String? = null,
+    onConsumePendingInviteLink: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -94,6 +96,7 @@ fun MainAppScreen(
     val activityUi by viewModel.activityState.collectAsStateWithLifecycle()
     val discoveredPeers by viewModel.discoveredPeers.collectAsStateWithLifecycle()
     val p2pStatus by viewModel.p2pStatus.collectAsStateWithLifecycle()
+    val backgroundSyncConfig by viewModel.backgroundSyncConfig.collectAsStateWithLifecycle()
     val selectedCategoryFilter by viewModel.selectedCategoryFilter.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val liveAlert by viewModel.liveAlert.collectAsStateWithLifecycle()
@@ -108,6 +111,17 @@ fun MainAppScreen(
     val notificationPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { }
+
+    LaunchedEffect(viewModel) {
+        viewModel.ensureP2pRunning()
+    }
+
+    LaunchedEffect(pendingInviteLink) {
+        val link = pendingInviteLink ?: return@LaunchedEffect
+        viewModel.handleIncomingInviteLink(link)
+        onConsumePendingInviteLink()
+        currentTab = AppTab.LIST
+    }
 
     LaunchedEffect(activeFamily?.id) {
         if (activeFamily != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -217,6 +231,7 @@ fun MainAppScreen(
                                 isBusy = isBusy,
                                 onSelectCategoryFilter = viewModel::setCategoryFilter,
                                 onCreateFamily = viewModel::createFamily,
+                                onJoinByInviteLink = viewModel::joinFamilyByInviteLink,
                                 onJoinFamilyByHost = viewModel::joinFamilyByHostAndCode,
                                 onSyncNow = viewModel::syncNowWithPeers,
                                 onAddItem = viewModel::addItem,
@@ -238,7 +253,10 @@ fun MainAppScreen(
                                 onSearchAddress = viewModel::searchLocationByQuery,
                                 onRadiusChange = viewModel::updateSearchRadius,
                                 onSortModeChange = viewModel::setStoreSortMode,
-                                onRefreshStores = viewModel::searchNearbyStoresAndMatch
+                                onRefreshStores = viewModel::searchNearbyStoresAndMatch,
+                                onShowFeedback = { msg ->
+                                    scope.launch { snackbarHostState.showSnackbar(msg) }
+                                }
                             )
 
                             AppTab.FAMILY -> FamilySyncScreen(
@@ -249,6 +267,8 @@ fun MainAppScreen(
                                 activityUi = activityUi,
                                 discoveredPeers = discoveredPeers,
                                 p2pStatus = p2pStatus,
+                                backgroundSyncConfig = backgroundSyncConfig,
+                                inviteLink = viewModel.buildActiveInviteLink(),
                                 onUpdateUsername = viewModel::updateOwnUsername,
                                 onSwitchProfile = viewModel::switchOrRegisterProfile,
                                 onSwitchFamily = viewModel::switchFamily,
@@ -256,9 +276,11 @@ fun MainAppScreen(
                                 onRenameFamily = viewModel::renameFamily,
                                 onRegenerateInviteCode = viewModel::regenerateInviteCode,
                                 onLeaveFamily = viewModel::leaveActiveFamily,
+                                onJoinByInviteLink = viewModel::joinFamilyByInviteLink,
                                 onJoinFamilyByHost = viewModel::joinFamilyByHostAndCode,
-                                onConnectManualPeer = viewModel::connectManualPeer,
                                 onSyncNow = viewModel::syncNowWithPeers,
+                                onToggleBackgroundSync = viewModel::setBackgroundSyncEnabled,
+                                onToggleWifiOnlySync = viewModel::setWifiOnlyBackgroundSync,
                                 onToggleMemberRole = viewModel::toggleMemberRole,
                                 onRemoveMember = viewModel::removeMember,
                                 onShowFeedback = { msg ->

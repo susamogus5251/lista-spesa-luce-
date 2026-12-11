@@ -29,17 +29,20 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FamilyRestroom
 import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Person
@@ -48,7 +51,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material.icons.filled.Undo
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -56,15 +59,18 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,10 +81,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.BuildConfig
 import com.example.model.ActivityAction
+import com.example.model.BackgroundSyncConfig
 import com.example.model.DiscoveredPeer
 import com.example.model.Family
 import com.example.model.FamilyActivity
@@ -87,6 +99,7 @@ import com.example.model.FamilyRoles
 import com.example.model.LocalUserProfile
 import com.example.model.P2pNodeStatus
 import com.example.model.UiState
+import com.example.p2p.InviteLinkCodec
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -100,6 +113,8 @@ fun FamilySyncScreen(
     activityUi: UiState<List<FamilyActivity>>,
     discoveredPeers: List<DiscoveredPeer>,
     p2pStatus: P2pNodeStatus,
+    backgroundSyncConfig: BackgroundSyncConfig = BackgroundSyncConfig(),
+    inviteLink: String? = null,
     onUpdateUsername: (String) -> Unit,
     onSwitchProfile: () -> Unit,
     onSwitchFamily: (String) -> Unit,
@@ -107,34 +122,45 @@ fun FamilySyncScreen(
     onRenameFamily: (String) -> Unit,
     onRegenerateInviteCode: () -> Unit,
     onLeaveFamily: () -> Unit,
+    onJoinByInviteLink: (String) -> Unit,
     onJoinFamilyByHost: (host: String, port: Int, inviteCode: String) -> Unit,
-    onConnectManualPeer: (host: String, port: Int) -> Unit,
     onSyncNow: () -> Unit,
+    onToggleBackgroundSync: (Boolean) -> Unit = {},
+    onToggleWifiOnlySync: (Boolean) -> Unit = {},
     onToggleMemberRole: (FamilyMember) -> Unit,
     onRemoveMember: (FamilyMember) -> Unit,
     onShowFeedback: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     var showEditUsernameDialog by remember { mutableStateOf(false) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var showRenameFamilyDialog by remember { mutableStateOf(false) }
     var showJoinDialog by remember { mutableStateOf(false) }
-    var showManualPeerDialog by remember { mutableStateOf(false) }
     var showLeaveConfirmDialog by remember { mutableStateOf(false) }
     var memberToRemove by remember { mutableStateOf<FamilyMember?>(null) }
 
-    var notificationsGranted by remember {
-        mutableStateOf(
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.POST_NOTIFICATIONS
-                ) == PackageManager.PERMISSION_GRANTED
-            } else {
-                true
+    fun checkNotificationPermission(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+
+    var notificationsGranted by remember { mutableStateOf(checkNotificationPermission()) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                notificationsGranted = checkNotificationPermission()
             }
-        )
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val notificationLauncher = rememberLauncherForActivityResult(
@@ -156,11 +182,13 @@ fun FamilySyncScreen(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("family_lazy_column"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Local profile card (Username + Unique Profile ID)
+        // Local profile card (Username + paired internal Profile ID)
         item(key = "user_profile_card") {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -197,7 +225,7 @@ fun FamilySyncScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "ID Univoco: ${currentProfile.profileId}",
+                                text = "Profilo interno: ${currentProfile.profileId}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.SemiBold
@@ -275,7 +303,7 @@ fun FamilySyncScreen(
                         )
                         Text(
                             text = if (notificationsGranted) {
-                                "Avviso immediato quando un familiare aggiunge o spunta un articolo in P2P."
+                                "Avviso immediato quando un familiare aggiunge o spunta un articolo."
                             } else {
                                 "Consenti le notifiche per sapere subito quando la lista cambia."
                             },
@@ -294,7 +322,7 @@ fun FamilySyncScreen(
             }
         }
 
-        // Peer-to-Peer Direct Network Status Card
+        // Direct P2P & Low-Power Background Sync Card
         item(key = "p2p_network_card") {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -306,34 +334,31 @@ fun FamilySyncScreen(
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Filled.WifiTethering,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
+                        Icon(
+                            imageVector = Icons.Filled.WifiTethering,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Connessione diretta e Sync",
+                                style = MaterialTheme.typography.titleMedium
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column {
-                                Text(
-                                    text = "Connessione Peer-to-Peer",
-                                    style = MaterialTheme.typography.titleMedium
-                                )
-                                Text(
-                                    text = p2pStatus.statusMessage,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            Text(
+                                text = p2pStatus.statusMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
 
                     val lastSyncText = p2pStatus.lastSyncMillis?.let { millis ->
                         val fmt = SimpleDateFormat("HH:mm:ss", Locale.ITALIAN).format(Date(millis))
-                        "Ultima sincronizzazione P2P: $fmt • Dispositivi rilevati: ${discoveredPeers.size}"
-                    } ?: "Dispositivi rilevati in rete locale: ${discoveredPeers.size}"
+                        "Ultimo sync: $fmt • Dispositivi vicini: ${discoveredPeers.size}"
+                    } ?: "Dispositivi vicini sul Wi-Fi: ${discoveredPeers.size}"
 
                     Text(
                         text = lastSyncText,
@@ -357,19 +382,105 @@ fun FamilySyncScreen(
                             Text("Sincronizza")
                         }
                         OutlinedButton(
-                            onClick = { showManualPeerDialog = true },
+                            onClick = { showJoinDialog = true },
                             modifier = Modifier
                                 .weight(1f)
-                                .testTag("p2p_manual_connect_button")
+                                .testTag("open_join_from_p2p_button")
                         ) {
-                            Text("Connetti IP")
+                            Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Usa link")
                         }
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+                    // Battery & Data Efficiency Controls
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.BatterySaver,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = "Sync in background smart",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = if (backgroundSyncConfig.enabled) {
+                                        "Invia solo le modifiche compresse e sospende la scansione quando chiudi l'app."
+                                    } else {
+                                        "Sincronizza solo mentre l'app è aperta."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = backgroundSyncConfig.enabled,
+                            onCheckedChange = onToggleBackgroundSync,
+                            modifier = Modifier.testTag("background_sync_switch")
+                        )
+                    }
+
+                    if (backgroundSyncConfig.enabled) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FilterChip(
+                                selected = backgroundSyncConfig.wifiOnly,
+                                onClick = { onToggleWifiOnlySync(!backgroundSyncConfig.wifiOnly) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Wifi,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = { Text("Solo Wi-Fi (0 dati mobili)") },
+                                modifier = Modifier.testTag("wifi_only_sync_chip")
+                            )
+                        }
+                    }
+
+                    val bgSyncInfo = buildString {
+                        backgroundSyncConfig.lastBackgroundSyncMillis?.let { bgMillis ->
+                            val fmt = SimpleDateFormat("HH:mm", Locale.ITALIAN).format(Date(bgMillis))
+                            append("Ultimo sync background: $fmt")
+                        }
+                        if (p2pStatus.skippedNoChangeSyncs > 0 || p2pStatus.estimatedBytesSaved > 0L) {
+                            if (isNotEmpty()) append(" • ")
+                            append("Risparmiati ${formatBytesCompact(p2pStatus.estimatedBytesSaved)}")
+                        }
+                    }
+                    if (bgSyncInfo.isNotEmpty()) {
+                        Text(
+                            text = bgSyncInfo,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("sync_efficiency_stats_text")
+                        )
                     }
                 }
             }
         }
 
-        // Family management & switcher
+        // Family management & invite link
         item(key = "family_controls") {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -445,6 +556,13 @@ fun FamilySyncScreen(
                     }
 
                     if (activeFamily != null) {
+                        val effectiveLink = inviteLink ?: InviteLinkCodec.buildInviteLink(
+                            family = activeFamily,
+                            hostAddress = p2pStatus.localIpAddress,
+                            port = p2pStatus.localPort,
+                            ownerProfileId = currentProfile.profileId
+                        )
+
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant,
                             shape = RoundedCornerShape(14.dp)
@@ -452,8 +570,8 @@ fun FamilySyncScreen(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -462,13 +580,13 @@ fun FamilySyncScreen(
                                 ) {
                                     Column {
                                         Text(
-                                            text = "Codice invito famiglia P2P",
+                                            text = "Link di invito diretto",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                         Text(
-                                            text = activeFamily.inviteCode,
-                                            style = MaterialTheme.typography.titleLarge,
+                                            text = "Codice: ${activeFamily.inviteCode}",
+                                            style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.primary
                                         )
@@ -479,7 +597,7 @@ fun FamilySyncScreen(
                                                 onClick = onRegenerateInviteCode,
                                                 modifier = Modifier.testTag("regenerate_invite_button")
                                             ) {
-                                                Icon(Icons.Filled.Refresh, contentDescription = "Rigenera codice invito")
+                                                Icon(Icons.Filled.Refresh, contentDescription = "Rigenera invito")
                                             }
                                         }
                                         IconButton(
@@ -494,33 +612,61 @@ fun FamilySyncScreen(
                                         ) {
                                             Icon(Icons.Filled.ContentCopy, contentDescription = "Copia codice invito")
                                         }
-                                        IconButton(
-                                            onClick = {
-                                                val endpointHint = if (p2pStatus.localIpAddress != null && p2pStatus.localPort > 0) {
-                                                    " Indirizzo P2P: ${p2pStatus.localIpAddress}:${p2pStatus.localPort}"
-                                                } else ""
-                                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                                    type = "text/plain"
-                                                    putExtra(
-                                                        Intent.EXTRA_TEXT,
-                                                        "Unisciti alla lista \"${activeFamily.name}\" su SpesaVicino! Codice invito: ${activeFamily.inviteCode}.$endpointHint"
-                                                    )
-                                                }
-                                                context.startActivity(Intent.createChooser(shareIntent, "Condividi invito famiglia"))
-                                            },
-                                            modifier = Modifier.testTag("share_invite_button")
-                                        ) {
-                                            Icon(Icons.Filled.Share, contentDescription = "Condividi invito famiglia")
-                                        }
                                     }
                                 }
 
-                                if (p2pStatus.localIpAddress != null && p2pStatus.localPort > 0) {
-                                    Text(
-                                        text = "Endpoint locale: ${p2pStatus.localIpAddress}:${p2pStatus.localPort}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                Text(
+                                    text = effectiveLink,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("family_invite_link_preview")
+                                )
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                            clipboard?.setPrimaryClip(
+                                                ClipData.newPlainText("Link invito SpesaVicino", effectiveLink)
+                                            )
+                                            onShowFeedback("Link di invito copiato!")
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("copy_invite_link_button")
+                                    ) {
+                                        Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Copia link")
+                                    }
+                                    Button(
+                                        onClick = {
+                                            val shareText = "Unisciti alla lista \"${activeFamily.name}\" su SpesaVicino!\nTocca il link o incollalo nell'app:\n$effectiveLink"
+                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_TEXT, shareText)
+                                            }
+                                            runCatching {
+                                                context.startActivity(Intent.createChooser(shareIntent, "Condividi link di invito"))
+                                            }.onFailure {
+                                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                clipboard?.setPrimaryClip(ClipData.newPlainText("Link invito SpesaVicino", effectiveLink))
+                                                onShowFeedback("Link di invito copiato negli appunti!")
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("share_invite_button")
+                                    ) {
+                                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Condividi link")
+                                    }
                                 }
                             }
                         }
@@ -548,7 +694,7 @@ fun FamilySyncScreen(
                         ) {
                             Icon(Icons.Filled.GroupAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Unisciti P2P")
+                            Text("Unisciti")
                         }
                     }
                 }
@@ -601,7 +747,7 @@ fun FamilySyncScreen(
                                     fontWeight = FontWeight.Medium
                                 )
                                 Text(
-                                    text = "${member.profileId} • ${if (isPeerOnline) "Online P2P" else "Offline"}",
+                                    text = "${member.profileId} • ${if (isPeerOnline) "Online Wi-Fi" else "Offline"}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -676,8 +822,17 @@ fun FamilySyncScreen(
             }
         }
 
-        item(key = "family_bottom_spacer") {
-            Spacer(modifier = Modifier.height(72.dp))
+        item(key = "family_version_footer") {
+            Text(
+                text = "SpesaVicino • Versione ${BuildConfig.VERSION_NAME}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp, bottom = 72.dp)
+                    .testTag("family_app_version_text")
+            )
         }
     }
 
@@ -703,7 +858,8 @@ fun FamilySyncScreen(
                             showEditUsernameDialog = false
                         }
                     },
-                    enabled = newUsername.trim().length >= 2
+                    enabled = newUsername.trim().length >= 2,
+                    modifier = Modifier.testTag("dialog_confirm_edit_username")
                 ) {
                     Text("Salva")
                 }
@@ -736,7 +892,8 @@ fun FamilySyncScreen(
                             showCreateDialog = false
                         }
                     },
-                    enabled = newName.isNotBlank()
+                    enabled = newName.isNotBlank(),
+                    modifier = Modifier.testTag("dialog_confirm_create_family")
                 ) {
                     Text("Crea")
                 }
@@ -769,7 +926,8 @@ fun FamilySyncScreen(
                             showRenameFamilyDialog = false
                         }
                     },
-                    enabled = famName.isNotBlank()
+                    enabled = famName.isNotBlank(),
+                    modifier = Modifier.testTag("dialog_confirm_rename_family")
                 ) {
                     Text("Salva")
                 }
@@ -781,61 +939,66 @@ fun FamilySyncScreen(
     }
 
     if (showJoinDialog) {
-        var host by remember { mutableStateOf("") }
-        var port by remember { mutableStateOf("") }
-        var code by remember { mutableStateOf("") }
+        var inviteInput by remember { mutableStateOf("") }
+        var selectedPeer by remember { mutableStateOf<DiscoveredPeer?>(null) }
+        val familyPeers = discoveredPeers.filter { !it.familyName.isNullOrBlank() }
+        val parsed = InviteLinkCodec.parse(inviteInput)
+
         AlertDialog(
             onDismissRequest = { showJoinDialog = false },
-            title = { Text("Unisciti a una famiglia in P2P") },
+            title = { Text("Unisciti tramite link di invito") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (discoveredPeers.isNotEmpty()) {
+                    if (familyPeers.isNotEmpty()) {
                         Text(
-                            text = "Dispositivi vicini rilevati:",
+                            text = "Famiglie rilevate sullo stesso Wi-Fi:",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
-                        discoveredPeers.take(4).forEach { peer ->
+                        familyPeers.take(4).forEach { peer ->
+                            val isSelected = selectedPeer?.endpointKey == peer.endpointKey
                             Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable {
-                                        host = peer.hostAddress
-                                        port = peer.port.toString()
-                                    }
+                                    .clickable { selectedPeer = if (isSelected) null else peer }
                             ) {
                                 Text(
-                                    text = "${peer.username} (${peer.familyName ?: "Senza famiglia"}) • ${peer.hostAddress}:${peer.port}",
+                                    text = "${peer.username} • ${peer.familyName} (${peer.profileId})",
                                     style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.padding(10.dp)
                                 )
                             }
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = host,
-                            onValueChange = { host = it },
-                            label = { Text("IP") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1.5f)
-                        )
-                        OutlinedTextField(
-                            value = port,
-                            onValueChange = { port = it.filter { c -> c.isDigit() }.take(5) },
-                            label = { Text("Porta") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
                     OutlinedTextField(
-                        value = code,
-                        onValueChange = { code = it.uppercase().take(8) },
-                        label = { Text("Codice invito") },
+                        value = inviteInput,
+                        onValueChange = { inviteInput = it },
+                        label = { Text("Incolla link di invito o codice") },
+                        placeholder = { Text("spesavicino://invite?... oppure A7K9P2") },
                         singleLine = true,
+                        trailingIcon = {
+                            IconButton(
+                                onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    val pasted = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                                    if (pasted.isNotBlank()) {
+                                        inviteInput = pasted.trim()
+                                    }
+                                },
+                                modifier = Modifier.testTag("dialog_paste_invite_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ContentPaste,
+                                    contentDescription = "Incolla link di invito"
+                                )
+                            }
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("dialog_join_family_input")
@@ -843,68 +1006,24 @@ fun FamilySyncScreen(
                 }
             },
             confirmButton = {
-                val parsedPort = port.toIntOrNull()
                 Button(
                     onClick = {
-                        if (host.isNotBlank() && parsedPort != null && code.trim().length >= 6) {
-                            onJoinFamilyByHost(host.trim(), parsedPort, code)
-                            showJoinDialog = false
+                        val peer = selectedPeer
+                        if (peer != null && parsed != null && parsed.host == null) {
+                            onJoinFamilyByHost(peer.hostAddress, peer.port, parsed.inviteCode)
+                        } else {
+                            onJoinByInviteLink(inviteInput)
                         }
+                        showJoinDialog = false
                     },
-                    enabled = host.isNotBlank() && parsedPort != null && code.trim().length >= 6
+                    enabled = parsed != null,
+                    modifier = Modifier.testTag("dialog_confirm_join_button")
                 ) {
                     Text("Unisciti")
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showJoinDialog = false }) { Text("Annulla") }
-            }
-        )
-    }
-
-    if (showManualPeerDialog) {
-        var host by remember { mutableStateOf("") }
-        var port by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showManualPeerDialog = false },
-            title = { Text("Connetti dispositivo P2P") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Inserisci indirizzo IP e porta mostrati nell'app di un altro familiare.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    OutlinedTextField(
-                        value = host,
-                        onValueChange = { host = it },
-                        label = { Text("Indirizzo IP (es. 192.168.1.42)") },
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = port,
-                        onValueChange = { port = it.filter { c -> c.isDigit() }.take(5) },
-                        label = { Text("Porta TCP") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
-                    )
-                }
-            },
-            confirmButton = {
-                val parsedPort = port.toIntOrNull()
-                Button(
-                    onClick = {
-                        if (host.isNotBlank() && parsedPort != null) {
-                            onConnectManualPeer(host.trim(), parsedPort)
-                            showManualPeerDialog = false
-                        }
-                    },
-                    enabled = host.isNotBlank() && parsedPort != null
-                ) {
-                    Text("Connetti")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showManualPeerDialog = false }) { Text("Annulla") }
             }
         )
     }
@@ -922,7 +1041,8 @@ fun FamilySyncScreen(
                         onLeaveFamily()
                         showLeaveConfirmDialog = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("dialog_confirm_leave_button")
                 ) {
                     Text("Lascia")
                 }
@@ -946,7 +1066,8 @@ fun FamilySyncScreen(
                         onRemoveMember(target)
                         memberToRemove = null
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("dialog_confirm_remove_member")
                 ) {
                     Text("Rimuovi")
                 }
@@ -958,13 +1079,23 @@ fun FamilySyncScreen(
     }
 }
 
+private fun formatBytesCompact(bytes: Long): String {
+    if (bytes < 1024L) return "$bytes B"
+    val kb = bytes / 1024.0
+    return if (kb < 1024.0) {
+        String.format(Locale.ITALIAN, "%.1f KB", kb)
+    } else {
+        String.format(Locale.ITALIAN, "%.2f MB", kb / 1024.0)
+    }
+}
+
 @Composable
 private fun ActivityEventRow(event: FamilyActivity) {
     val action = ActivityAction.fromRaw(event.action)
     val (icon, verb) = when (action) {
         ActivityAction.ADDED -> Icons.Filled.AddCircleOutline to "ha aggiunto"
         ActivityAction.CHECKED -> Icons.Filled.CheckCircle to "ha spuntato"
-        ActivityAction.UNCHECKED -> Icons.Filled.Undo to "ha rimesso in lista"
+        ActivityAction.UNCHECKED -> Icons.AutoMirrored.Filled.Undo to "ha rimesso in lista"
         ActivityAction.REMOVED -> Icons.Filled.Delete to "ha rimosso"
     }
     val timeText = SimpleDateFormat("HH:mm • dd/MM", Locale.ITALIAN)

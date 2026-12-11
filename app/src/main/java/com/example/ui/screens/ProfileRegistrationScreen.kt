@@ -29,6 +29,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.WifiTethering
@@ -62,6 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.R
 import com.example.model.LocalUserProfile
 import kotlinx.coroutines.launch
@@ -69,34 +72,36 @@ import kotlinx.coroutines.launch
 @Composable
 fun ProfileRegistrationScreen(
     existingProfiles: List<LocalUserProfile>,
-    generatedProfileId: String,
-    onRegenerateId: () -> String,
+    initialSuffix: String,
+    hasPendingInvite: Boolean = false,
+    onGenerateSuffix: () -> String,
+    onFormatPairedId: (username: String, suffix: String) -> String,
     onRegisterProfile: suspend (username: String, profileId: String) -> Result<LocalUserProfile>,
-    onSelectExistingProfile: suspend (LocalUserProfile) -> Result<Unit>
+    onSelectExistingProfile: suspend (LocalUserProfile) -> Result<Unit>,
+    onDeleteProfile: suspend (String) -> Result<Unit> = { Result.success(Unit) }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
     var username by remember { mutableStateOf("") }
-    var uniqueId by remember(generatedProfileId) { mutableStateOf(generatedProfileId) }
+    var idSuffix by remember(initialSuffix) { mutableStateOf(initialSuffix) }
     var isSaving by remember { mutableStateOf(false) }
+
+    val pairedProfileId = remember(username, idSuffix) {
+        onFormatPairedId(username, idSuffix)
+    }
 
     fun submitRegistration() {
         if (isSaving) return
         val cleanName = username.trim()
-        val cleanId = uniqueId.trim().uppercase()
         if (cleanName.length < 2) {
             scope.launch { snackbarHostState.showSnackbar("Inserisci un nome utente di almeno 2 caratteri.") }
             return
         }
-        if (cleanId.length < 4) {
-            scope.launch { snackbarHostState.showSnackbar("L'identificativo unico deve avere almeno 4 caratteri.") }
-            return
-        }
         scope.launch {
             isSaving = true
-            val result = onRegisterProfile(cleanName, cleanId)
+            val result = onRegisterProfile(cleanName, pairedProfileId)
             isSaving = false
             result.onFailure { err ->
                 snackbarHostState.showSnackbar(err.localizedMessage ?: "Registrazione non riuscita.")
@@ -129,7 +134,7 @@ fun ProfileRegistrationScreen(
                     contentDescription = "Illustrazione SpesaVicino",
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(170.dp)
+                        .height(165.dp)
                         .clip(RoundedCornerShape(24.dp)),
                     contentScale = ContentScale.Crop
                 )
@@ -144,17 +149,44 @@ fun ProfileRegistrationScreen(
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = "Lista condivisa peer-to-peer senza server centrale",
+                        text = "Lista condivisa tra familiari tramite link di invito",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onBackground,
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "Crea il tuo profilo locale con nome utente e identificativo unico per collegarti direttamente ai dispositivi della tua famiglia.",
+                        text = "Scegli il tuo nome utente: l'app gli abbina automaticamente un identificativo per creare il tuo profilo interno.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
+                }
+
+                if (hasPendingInvite) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pending_invite_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Link,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = "Link di invito rilevato! Crea o seleziona un profilo per unirti subito alla lista.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
                 }
 
                 Card(
@@ -177,7 +209,7 @@ fun ProfileRegistrationScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Registrazione profilo locale",
+                                text = "Nuovo profilo interno",
                                 style = MaterialTheme.typography.titleMedium
                             )
                         }
@@ -185,7 +217,7 @@ fun ProfileRegistrationScreen(
                         OutlinedTextField(
                             value = username,
                             onValueChange = { username = it },
-                            label = { Text("Nome utente (es. Giulia, Marco)") },
+                            label = { Text("Il tuo nome (es. Giulia, Marco)") },
                             leadingIcon = {
                                 Icon(Icons.Filled.Person, contentDescription = null)
                             },
@@ -198,54 +230,70 @@ fun ProfileRegistrationScreen(
                                 .testTag("register_username_input")
                         )
 
-                        OutlinedTextField(
-                            value = uniqueId,
-                            onValueChange = { uniqueId = it.uppercase().replace(" ", "").take(16) },
-                            label = { Text("Identificativo unico profilo") },
-                            leadingIcon = {
-                                Icon(Icons.Filled.Badge, contentDescription = null)
-                            },
-                            trailingIcon = {
-                                Row {
-                                    IconButton(
-                                        onClick = { uniqueId = onRegenerateId() },
-                                        modifier = Modifier.testTag("regenerate_profile_id_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Refresh,
-                                            contentDescription = "Genera nuovo ID"
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                            cm?.setPrimaryClip(ClipData.newPlainText("ID Profilo", uniqueId))
-                                            scope.launch {
-                                                snackbarHostState.showSnackbar("ID $uniqueId copiato!")
-                                            }
-                                        },
-                                        modifier = Modifier.testTag("copy_profile_id_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.ContentCopy,
-                                            contentDescription = "Copia ID profilo"
-                                        )
-                                    }
-                                }
-                            },
-                            supportingText = {
-                                Text("Identifica in modo univoco questo dispositivo nella rete familiare P2P.")
-                            },
-                            singleLine = true,
+                        // Automatically paired internal profile identifier card
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
                             shape = RoundedCornerShape(16.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("register_unique_id_input")
-                        )
+                                .testTag("paired_profile_preview_card")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Badge,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Identificativo abbinato al profilo",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = pairedProfileId,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.testTag("paired_profile_id_text")
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { idSuffix = onGenerateSuffix() },
+                                    modifier = Modifier.testTag("regenerate_profile_id_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Refresh,
+                                        contentDescription = "Genera nuovo ID"
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        cm?.setPrimaryClip(ClipData.newPlainText("ID Profilo", pairedProfileId))
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar("ID $pairedProfileId copiato!")
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("copy_profile_id_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ContentCopy,
+                                        contentDescription = "Copia ID profilo"
+                                    )
+                                }
+                            }
+                        }
 
                         Button(
                             onClick = { submitRegistration() },
-                            enabled = !isSaving && username.trim().length >= 2 && uniqueId.trim().length >= 4,
+                            enabled = !isSaving && username.trim().length >= 2,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(54.dp)
@@ -259,10 +307,10 @@ fun ProfileRegistrationScreen(
                                     color = MaterialTheme.colorScheme.onPrimary
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
-                                Text("Salvataggio...")
+                                Text("Creazione profilo...")
                             } else {
                                 Text(
-                                    text = "Inizia con questo profilo",
+                                    text = "Crea profilo e inizia",
                                     style = MaterialTheme.typography.titleMedium
                                 )
                             }
@@ -307,7 +355,7 @@ fun ProfileRegistrationScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Box(
@@ -330,7 +378,7 @@ fun ProfileRegistrationScreen(
                                                 style = MaterialTheme.typography.titleSmall
                                             )
                                             Text(
-                                                text = "ID: ${prof.profileId}",
+                                                text = "ID interno: ${prof.profileId}",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.primary
                                             )
@@ -338,14 +386,39 @@ fun ProfileRegistrationScreen(
                                         Text(
                                             text = "Accedi",
                                             style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.primary
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(end = 4.dp)
                                         )
+                                        IconButton(
+                                            onClick = {
+                                                scope.launch {
+                                                    onDeleteProfile(prof.profileId)
+                                                    snackbarHostState.showSnackbar("Profilo ${prof.username} rimosso.")
+                                                }
+                                            },
+                                            modifier = Modifier.testTag("delete_profile_${prof.profileId}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.DeleteOutline,
+                                                contentDescription = "Rimuovi profilo locale",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
+
+                Text(
+                    text = "SpesaVicino • Versione ${BuildConfig.VERSION_NAME}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .testTag("app_version_text")
+                )
             }
         }
     }
