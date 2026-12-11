@@ -11,6 +11,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -113,8 +115,8 @@ fun NearbyStoresScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -157,7 +159,13 @@ fun NearbyStoresScreen(
                     OutlinedTextField(
                         value = addressQuery,
                         onValueChange = { addressQuery = it },
-                        placeholder = { Text("Città o indirizzo (es. Milano)") },
+                        placeholder = {
+                            Text(
+                                text = "Città o via (es. Milano)",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
                         singleLine = true,
                         modifier = Modifier
                             .weight(1f)
@@ -175,6 +183,7 @@ fun NearbyStoresScreen(
                             if (addressQuery.isNotBlank()) onSearchAddress(addressQuery)
                         },
                         enabled = addressQuery.isNotBlank(),
+                        contentPadding = PaddingValues(horizontal = 14.dp),
                         modifier = Modifier
                             .height(54.dp)
                             .testTag("search_address_button"),
@@ -195,6 +204,7 @@ fun NearbyStoresScreen(
                                 locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
                             }
                         },
+                        contentPadding = PaddingValues(horizontal = 14.dp),
                         modifier = Modifier
                             .height(54.dp)
                             .testTag("use_gps_button"),
@@ -212,26 +222,27 @@ fun NearbyStoresScreen(
                     )
                 }
 
-                // Radius & Sort chips
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                // Radius & Sort chips wrapped cleanly so no label is ever cut off
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     listOf(1000 to "1 km", 2500 to "2,5 km", 5000 to "5 km").forEach { (meters, label) ->
                         FilterChip(
                             selected = searchRadiusMeters == meters,
                             onClick = { onRadiusChange(meters) },
-                            label = { Text(label) }
+                            label = { Text(label) },
+                            modifier = Modifier.height(34.dp)
                         )
                     }
-                    Spacer(modifier = Modifier.width(4.dp))
                     StoreSortMode.entries.forEach { mode ->
                         FilterChip(
                             selected = sortMode == mode,
                             onClick = { onSortModeChange(mode) },
-                            label = { Text(mode.label) }
+                            label = { Text(mode.label) },
+                            modifier = Modifier.height(34.dp)
                         )
                     }
                 }
@@ -608,6 +619,7 @@ private fun MatchedProductRow(product: StoreMatchedProduct) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun InitialStoreDiscoveryPrompt(
     pendingItemsCount: Int,
@@ -617,14 +629,15 @@ private fun InitialStoreDiscoveryPrompt(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(24.dp),
+            .padding(horizontal = 20.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+        verticalArrangement = Arrangement.Top
     ) {
+        Spacer(modifier = Modifier.height(8.dp))
         Box(
             modifier = Modifier
-                .size(72.dp)
-                .clip(RoundedCornerShape(22.dp))
+                .size(56.dp)
+                .clip(RoundedCornerShape(18.dp))
                 .background(MaterialTheme.colorScheme.primaryContainer),
             contentAlignment = Alignment.Center
         ) {
@@ -632,16 +645,16 @@ private fun InitialStoreDiscoveryPrompt(
                 imageVector = Icons.Filled.Storefront,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.size(38.dp)
+                modifier = Modifier.size(30.dp)
             )
         }
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(12.dp))
         Text(
             text = "Trova cosa puoi comprare vicino a te",
-            style = MaterialTheme.typography.headlineSmall,
+            style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.onBackground
         )
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = if (pendingItemsCount > 0) {
                 "Hai $pendingItemsCount articoli diversi da prendere: usa il GPS o cerca una città per vedere in quale negozio ne trovi di più in un solo viaggio."
@@ -651,10 +664,10 @@ private fun InitialStoreDiscoveryPrompt(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(modifier = Modifier.height(16.dp))
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Spacer(modifier = Modifier.height(14.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             listOf("Milano", "Roma", "Torino").forEach { city ->
                 OutlinedButton(

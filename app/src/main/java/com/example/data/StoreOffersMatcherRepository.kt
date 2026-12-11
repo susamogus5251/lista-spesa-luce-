@@ -232,11 +232,16 @@ class StoreOffersMatcherRepository {
             buffer.toString()
         }
 
-        if (jsonString.isBlank()) {
-            throw IllegalStateException("Il modello AI ha restituito una risposta vuota.")
+        val cleanedJson = jsonString.trim()
+            .removePrefix("```json")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        if (!cleanedJson.startsWith("{")) {
+            throw IllegalStateException("Risposta non valida durante l'abbinamento prodotti e negozi.")
         }
 
-        val root = JSONObject(jsonString)
+        val root = JSONObject(cleanedJson)
         val matchesArray = root.optJSONArray("storeMatches") ?: JSONArray()
         val groups = mutableListOf<StoreProductGroup>()
 

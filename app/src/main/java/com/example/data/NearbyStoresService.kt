@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.location.Geocoder
 import android.os.Build
+import android.util.Log
 import com.example.model.LocationState
 import com.example.model.NearbyPlace
 import com.google.android.gms.location.LocationServices
@@ -19,6 +20,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserFactory
+import java.io.StringReader
 import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -30,6 +34,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+private const val TAG = "NearbyStoresService"
 private const val CACHE_TTL_MS = 10 * 60 * 1000L
 
 class NearbyStoresService(private val context: Context) {
@@ -121,52 +126,99 @@ class NearbyStoresService(private val context: Context) {
                     return@withContext Result.success(entry.value)
                 }
             }
+
             val encoded = URLEncoder.encode(clean, "UTF-8")
-            val url = "https://nominatim.openstreetmap.org/search?q=$encoded&format=json&limit=1&addressdetails=1"
-            val request = Request.Builder()
-                .url(url)
-                .header("User-Agent", "SpesaVicinoAndroid/1.0 (family-grocery-finder)")
-                .header("Accept-Language", "it,en")
-                .get()
-                .build()
+            val nominatimUrl = "https://nominatim.openstreetmap.org/search?q=$encoded&format=json&limit=1&addressdetails=1"
+            val nominatimResult = runCatching {
+                val request = Request.Builder()
+                    .url(nominatimUrl)
+                    .header("User-Agent", "SpesaVicinoAndroid/1.0 (family-grocery-finder)")
+                    .header("Accept", "application/json")
+                    .header("Accept-Language", "it,en")
+                    .get()
+                    .build()
 
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    return@withContext Result.failure(
-                        IllegalStateException("Ricerca indirizzo non riuscita (HTTP ${response.code}).")
-                    )
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        throw IllegalStateException("Servizio mappe temporaneamente non disponibile (HTTP ${response.code}).")
+                    }
+                    val body = response.body?.string().orEmpty().trim()
+                    if (!body.startsWith("[")) {
+                        throw IllegalStateException("Risposta non valida dal servizio di geocodifica.")
+                    }
+                    val arr = JSONArray(body)
+                    if (arr.length() == 0) {
+                        throw IllegalArgumentException("Nessuna località trovata per \"$clean\".")
+                    }
+                    val first = arr.getJSONObject(0)
+                    val lat = first.getString("lat").toDouble()
+                    val lon = first.getString("lon").toDouble()
+                    val displayName = first.optString("display_name", clean)
+                        .split(",")
+                        .take(2)
+                        .joinToString(",")
+                        .trim()
+                        .ifBlank { clean }
+                    LocationState(lat, lon, displayName, isFromGps = false)
                 }
-                val body = response.body?.string().orEmpty()
-                val arr = JSONArray(body)
-                if (arr.length() == 0) {
-                    return@withContext Result.failure(
-                        IllegalArgumentException("Nessuna località trovata per \"$clean\".")
-                    )
-                }
-                val first = arr.getJSONObject(0)
-                val lat = first.getString("lat").toDouble()
-                val lon = first.getString("lon").toDouble()
-                val displayName = first.optString("display_name", clean)
-                    .split(",")
-                    .take(2)
-                    .joinToString(",")
-                    .trim()
-                    .ifBlank { clean }
-
-                val loc = LocationState(
-                    latitude = lat,
-                    longitude = lon,
-                    label = displayName,
-                    isFromGps = false
-                )
-                geocodeCache[cacheKey] = CachedEntry(loc, System.currentTimeMillis())
-                Result.success(loc)
             }
+
+            val location = nominatimResult.getOrElse { primaryErr ->
+                if (primaryErr is IllegalArgumentException) {
+                    return@withContext Result.failure(primaryErr)
+                }
+                Log.w(TAG, "Nominatim search failed, trying Photon fallback", primaryErr)
+                searchLocationViaPhoton(clean)
+                    ?: return@withContext Result.failure(
+                        IllegalStateException("Impossibile trovare la località al momento. Riprova tra poco.")
+                    )
+            }
+
+            geocodeCache[cacheKey] = CachedEntry(location, System.currentTimeMillis())
+            Result.success(location)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(
+                IllegalStateException(
+                    e.localizedMessage?.takeIf { !it.contains("<?xml", ignoreCase = true) }
+                        ?: "Errore durante la ricerca della località."
+                )
+            )
         }
+    }
+
+    private fun searchLocationViaPhoton(query: String): LocationState? {
+        return runCatching {
+            val encoded = URLEncoder.encode(query, "UTF-8")
+            val url = "https://photon.komoot.io/api/?q=$encoded&limit=1&lang=it"
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", "SpesaVicinoAndroid/1.0")
+                .header("Accept", "application/json")
+                .get()
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@runCatching null
+                val body = response.body?.string().orEmpty().trim()
+                if (!body.startsWith("{")) return@runCatching null
+                val root = JSONObject(body)
+                val features = root.optJSONArray("features") ?: return@runCatching null
+                if (features.length() == 0) return@runCatching null
+                val first = features.getJSONObject(0)
+                val coords = first.optJSONObject("geometry")?.optJSONArray("coordinates") ?: return@runCatching null
+                if (coords.length() < 2) return@runCatching null
+                val lon = coords.getDouble(0)
+                val lat = coords.getDouble(1)
+                val props = first.optJSONObject("properties")
+                val label = listOfNotNull(
+                    props?.optString("name", "")?.takeIf { it.isNotBlank() },
+                    props?.optString("city", "")?.takeIf { it.isNotBlank() }
+                        ?: props?.optString("county", "")?.takeIf { it.isNotBlank() }
+                ).distinct().joinToString(", ").ifBlank { query }
+                LocationState(latitude = lat, longitude = lon, label = label, isFromGps = false)
+            }
+        }.getOrNull()
     }
 
     suspend fun findNearbyStores(
@@ -182,18 +234,18 @@ class NearbyStoresService(private val context: Context) {
                 return@withContext Result.success(entry.value)
             }
         }
+
         val overpassQuery = """
-            [out:json][timeout:15];
-            (
-              node["shop"~"^(supermarket|convenience|greengrocer|bakery|butcher|seafood|cheese|dairy|deli|organic|chemist|department_store|wholesale)$"](around:$safeRadius,$latitude,$longitude);
-              way["shop"~"^(supermarket|convenience|greengrocer|bakery|butcher|seafood|cheese|dairy|deli|organic|chemist|department_store|wholesale)$"](around:$safeRadius,$latitude,$longitude);
-            );
+            [out:json][timeout:20];
+            nwr["shop"~"^(supermarket|convenience|greengrocer|bakery|butcher|seafood|cheese|dairy|deli|organic|chemist|department_store|wholesale)$"](around:$safeRadius,$latitude,$longitude);
             out center tags 60;
         """.trimIndent()
 
         val endpoints = listOf(
             "https://overpass-api.de/api/interpreter",
-            "https://overpass.kumi.systems/api/interpreter"
+            "https://lz4.overpass-api.de/api/interpreter",
+            "https://z.overpass-api.de/api/interpreter",
+            "https://overpass.private.coffee/api/interpreter"
         )
 
         var lastError: Exception? = null
@@ -204,29 +256,260 @@ class NearbyStoresService(private val context: Context) {
                     .build()
                 val request = Request.Builder()
                     .url(endpoint)
-                    .header("User-Agent", "SpesaVicinoAndroid/1.0")
+                    .header("User-Agent", "SpesaVicinoAndroid/1.0 (family-grocery-finder)")
+                    .header("Accept", "application/json, text/xml;q=0.8")
                     .post(formBody)
                     .build()
 
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
-                        lastError = IllegalStateException("Overpass API HTTP ${response.code}")
+                        lastError = IllegalStateException("Servizio mappe HTTP ${response.code}")
                         return@use
                     }
                     val body = response.body?.string().orEmpty()
-                    val json = JSONObject(body)
-                    val elements = json.optJSONArray("elements") ?: JSONArray()
-                    val places = parseOverpassElements(elements, latitude, longitude)
+                    val places = parseOverpassResponseBody(body, latitude, longitude)
                     storesCache[cacheKey] = CachedEntry(places, System.currentTimeMillis())
                     return@withContext Result.success(places)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                Log.w(TAG, "Overpass endpoint $endpoint failed: ${e.message}")
                 lastError = e
             }
         }
-        Result.failure(lastError ?: IllegalStateException("Impossibile contattare il servizio mappe."))
+
+        // Fallback to Photon / Nominatim OpenStreetMap POI search if Overpass servers are overloaded or returning XML errors
+        val photonFallback = runCatching {
+            findNearbyStoresViaPhoton(latitude, longitude, safeRadius)
+        }.getOrNull()
+
+        if (!photonFallback.isNullOrEmpty()) {
+            storesCache[cacheKey] = CachedEntry(photonFallback, System.currentTimeMillis())
+            return@withContext Result.success(photonFallback)
+        }
+
+        val friendlyMessage = when {
+            lastError?.message?.contains("timeout", ignoreCase = true) == true ->
+                "Il servizio mappe è momentaneamente lento. Riprova tra qualche secondo."
+            else ->
+                "Impossibile caricare i negozi vicini dal servizio mappe al momento. Riprova tra poco."
+        }
+        Result.failure(IllegalStateException(friendlyMessage))
+    }
+
+    internal fun parseOverpassResponseBody(
+        rawBody: String,
+        userLat: Double,
+        userLon: Double
+    ): List<NearbyPlace> {
+        val trimmed = rawBody.trim()
+        if (trimmed.isEmpty()) {
+            throw IllegalStateException("Risposta vuota dal servizio mappe.")
+        }
+
+        if (trimmed.startsWith("{")) {
+            val json = JSONObject(trimmed)
+            val remark = json.optString("remark", "").trim()
+            val elements = json.optJSONArray("elements")
+            if (elements == null || (elements.length() == 0 && remark.isNotBlank())) {
+                throw IllegalStateException(
+                    remark.ifBlank { "Errore temporaneo del servizio mappe." }
+                )
+            }
+            return parseOverpassElements(elements, userLat, userLon)
+        }
+
+        if (trimmed.startsWith("<")) {
+            return parseOverpassXmlResponse(trimmed, userLat, userLon)
+        }
+
+        throw IllegalStateException("Formato risposta non riconosciuto dal servizio mappe.")
+    }
+
+    private fun parseOverpassXmlResponse(
+        xmlBody: String,
+        userLat: Double,
+        userLon: Double
+    ): List<NearbyPlace> {
+        val factory = XmlPullParserFactory.newInstance()
+        factory.isNamespaceAware = false
+        val parser = factory.newPullParser()
+        parser.setInput(StringReader(xmlBody))
+
+        var isOsmDocument = false
+        var remarkText: String? = null
+        val collectedPlaces = mutableListOf<NearbyPlace>()
+        val seenKeys = mutableSetOf<String>()
+
+        var currentType: String? = null
+        var currentId: String? = null
+        var currentLat: Double = Double.NaN
+        var currentLon: Double = Double.NaN
+        val currentTags = mutableMapOf<String, String>()
+
+        var eventType = parser.eventType
+        while (eventType != XmlPullParser.END_DOCUMENT) {
+            when (eventType) {
+                XmlPullParser.START_TAG -> {
+                    when (parser.name.lowercase(Locale.ROOT)) {
+                        "osm" -> isOsmDocument = true
+                        "remark" -> {
+                            remarkText = runCatching { parser.nextText() }.getOrNull()?.trim()
+                        }
+                        "node", "way", "relation" -> {
+                            currentType = parser.name.lowercase(Locale.ROOT)
+                            currentId = parser.getAttributeValue(null, "id") ?: "${collectedPlaces.size}"
+                            currentLat = parser.getAttributeValue(null, "lat")?.toDoubleOrNull() ?: Double.NaN
+                            currentLon = parser.getAttributeValue(null, "lon")?.toDoubleOrNull() ?: Double.NaN
+                            currentTags.clear()
+                        }
+                        "center" -> {
+                            if (currentType != null) {
+                                if (currentLat.isNaN()) {
+                                    currentLat = parser.getAttributeValue(null, "lat")?.toDoubleOrNull() ?: Double.NaN
+                                }
+                                if (currentLon.isNaN()) {
+                                    currentLon = parser.getAttributeValue(null, "lon")?.toDoubleOrNull() ?: Double.NaN
+                                }
+                            }
+                        }
+                        "tag" -> {
+                            if (currentType != null) {
+                                val k = parser.getAttributeValue(null, "k")
+                                val v = parser.getAttributeValue(null, "v")
+                                if (!k.isNullOrBlank() && v != null) {
+                                    currentTags[k] = v
+                                }
+                            }
+                        }
+                    }
+                }
+                XmlPullParser.END_TAG -> {
+                    val tagName = parser.name.lowercase(Locale.ROOT)
+                    if (tagName == currentType && currentTags.isNotEmpty()) {
+                        buildPlaceFromTags(
+                            osmId = "${currentType}_${currentId ?: collectedPlaces.size}",
+                            tags = currentTags,
+                            lat = currentLat,
+                            lon = currentLon,
+                            userLat = userLat,
+                            userLon = userLon,
+                            seenKeys = seenKeys
+                        )?.let { collectedPlaces.add(it) }
+                        currentType = null
+                        currentId = null
+                        currentLat = Double.NaN
+                        currentLon = Double.NaN
+                        currentTags.clear()
+                    }
+                }
+            }
+            eventType = parser.next()
+        }
+
+        if (!isOsmDocument || (!remarkText.isNullOrBlank() && collectedPlaces.isEmpty())) {
+            throw IllegalStateException(
+                remarkText?.takeIf { it.isNotBlank() }
+                    ?: "Il servizio mappe ha restituito un errore XML/HTML temporaneo."
+            )
+        }
+
+        return collectedPlaces.sortedBy { it.distanceMeters }.take(25)
+    }
+
+    private fun findNearbyStoresViaPhoton(
+        userLat: Double,
+        userLon: Double,
+        radiusMeters: Int
+    ): List<NearbyPlace> {
+        val queries = listOf("supermarket", "alimentari", "bakery")
+        val seenKeys = mutableSetOf<String>()
+        val collected = mutableListOf<NearbyPlace>()
+
+        for (q in queries) {
+            val encoded = URLEncoder.encode(q, "UTF-8")
+            val url = "https://photon.komoot.io/api/?q=$encoded&lat=$userLat&lon=$userLon&limit=15&lang=it"
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", "SpesaVicinoAndroid/1.0")
+                .header("Accept", "application/json")
+                .get()
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use
+                val body = response.body?.string().orEmpty().trim()
+                if (!body.startsWith("{")) return@use
+                val parsed = parsePhotonStoresJson(body, userLat, userLon, radiusMeters, seenKeys)
+                collected.addAll(parsed)
+            }
+        }
+        return collected.sortedBy { it.distanceMeters }.take(25)
+    }
+
+    internal fun parsePhotonStoresJson(
+        rawBody: String,
+        userLat: Double,
+        userLon: Double,
+        radiusMeters: Int,
+        seenKeys: MutableSet<String> = mutableSetOf()
+    ): List<NearbyPlace> {
+        val root = JSONObject(rawBody)
+        val features = root.optJSONArray("features") ?: return emptyList()
+        val result = mutableListOf<NearbyPlace>()
+        for (i in 0 until features.length()) {
+            val feat = features.optJSONObject(i) ?: continue
+            val coords = feat.optJSONObject("geometry")?.optJSONArray("coordinates") ?: continue
+            if (coords.length() < 2) continue
+            val lon = coords.optDouble(0, Double.NaN)
+            val lat = coords.optDouble(1, Double.NaN)
+            if (lat.isNaN() || lon.isNaN()) continue
+            val distance = haversineMeters(userLat, userLon, lat, lon)
+            if (distance > radiusMeters) continue
+
+            val props = feat.optJSONObject("properties") ?: continue
+            val osmKey = props.optString("osm_key", "")
+            val osmValue = props.optString("osm_value", "supermarket").lowercase(Locale.ROOT)
+            if (osmKey.isNotBlank() && osmKey != "shop") continue
+
+            val name = props.optString("name", "").trim()
+                .ifBlank { mapShopTypeToLabel(osmValue) }
+            val street = props.optString("street", "").trim()
+            val house = props.optString("housenumber", "").trim()
+            val city = props.optString("city", "").trim()
+            val address = buildString {
+                if (street.isNotBlank()) {
+                    append(street)
+                    if (house.isNotBlank()) append(" $house")
+                }
+                if (city.isNotBlank()) {
+                    if (isNotEmpty()) append(", ")
+                    append(city)
+                }
+            }.ifBlank { "Nelle vicinanze" }
+
+            val dedupeKey = "${name.lowercase(Locale.ROOT)}_${distance / 40}"
+            if (!seenKeys.add(dedupeKey)) continue
+
+            val osmType = props.optString("osm_type", "N")
+            val osmIdVal = props.optLong("osm_id", i.toLong())
+            result.add(
+                NearbyPlace(
+                    osmId = "photon_${osmType}_$osmIdVal",
+                    name = name,
+                    brand = name,
+                    shopType = osmValue,
+                    shopTypeLabel = mapShopTypeToLabel(osmValue),
+                    address = address,
+                    latitude = lat,
+                    longitude = lon,
+                    distanceMeters = distance,
+                    openingHours = null
+                )
+            )
+        }
+        return result
     }
 
     private fun parseOverpassElements(
@@ -239,11 +522,13 @@ class NearbyStoresService(private val context: Context) {
 
         for (i in 0 until elements.length()) {
             val el = elements.optJSONObject(i) ?: continue
-            val tags = el.optJSONObject("tags") ?: continue
-            val shopType = tags.optString("shop", "supermarket").lowercase()
-            val rawName = tags.optString("name", "").trim()
-            val brand = tags.optString("brand", "").trim()
-            val displayName = rawName.ifBlank { brand }.ifBlank { mapShopTypeToLabel(shopType) }
+            val tagsObj = el.optJSONObject("tags") ?: continue
+            val tags = mutableMapOf<String, String>()
+            val keysIter = tagsObj.keys()
+            while (keysIter.hasNext()) {
+                val key = keysIter.next()
+                tags[key] = tagsObj.optString(key, "")
+            }
 
             val center = el.optJSONObject("center")
             val lat = el.optDouble("lat", Double.NaN).let {
@@ -252,43 +537,66 @@ class NearbyStoresService(private val context: Context) {
             val lon = el.optDouble("lon", Double.NaN).let {
                 if (it.isNaN()) center?.optDouble("lon", Double.NaN) ?: Double.NaN else it
             }
-            if (lat.isNaN() || lon.isNaN()) continue
 
-            val street = tags.optString("addr:street", "").trim()
-            val houseNumber = tags.optString("addr:housenumber", "").trim()
-            val city = tags.optString("addr:city", "").trim()
-            val address = buildString {
-                if (street.isNotBlank()) {
-                    append(street)
-                    if (houseNumber.isNotBlank()) append(" $houseNumber")
-                }
-                if (city.isNotBlank()) {
-                    if (isNotEmpty()) append(", ")
-                    append(city)
-                }
-            }.ifBlank { "Nelle vicinanze" }
-
-            val distance = haversineMeters(userLat, userLon, lat, lon)
-            val dedupeKey = "${displayName.lowercase()}_${distance / 40}"
-            if (!seenKeys.add(dedupeKey)) continue
-
-            result.add(
-                NearbyPlace(
-                    osmId = "${el.optString("type", "node")}_${el.optLong("id", i.toLong())}",
-                    name = displayName,
-                    brand = brand.ifBlank { displayName },
-                    shopType = shopType,
-                    shopTypeLabel = mapShopTypeToLabel(shopType),
-                    address = address,
-                    latitude = lat,
-                    longitude = lon,
-                    distanceMeters = distance,
-                    openingHours = tags.optString("opening_hours", "").trim().ifBlank { null }
-                )
-            )
+            buildPlaceFromTags(
+                osmId = "${el.optString("type", "node")}_${el.optLong("id", i.toLong())}",
+                tags = tags,
+                lat = lat,
+                lon = lon,
+                userLat = userLat,
+                userLon = userLon,
+                seenKeys = seenKeys
+            )?.let { result.add(it) }
         }
 
         return result.sortedBy { it.distanceMeters }.take(25)
+    }
+
+    private fun buildPlaceFromTags(
+        osmId: String,
+        tags: Map<String, String>,
+        lat: Double,
+        lon: Double,
+        userLat: Double,
+        userLon: Double,
+        seenKeys: MutableSet<String>
+    ): NearbyPlace? {
+        if (lat.isNaN() || lon.isNaN()) return null
+        val shopType = tags["shop"]?.trim()?.lowercase(Locale.ROOT)?.ifBlank { "supermarket" } ?: "supermarket"
+        val rawName = tags["name"]?.trim().orEmpty()
+        val brand = tags["brand"]?.trim().orEmpty()
+        val displayName = rawName.ifBlank { brand }.ifBlank { mapShopTypeToLabel(shopType) }
+
+        val street = tags["addr:street"]?.trim().orEmpty()
+        val houseNumber = tags["addr:housenumber"]?.trim().orEmpty()
+        val city = tags["addr:city"]?.trim().orEmpty()
+        val address = buildString {
+            if (street.isNotBlank()) {
+                append(street)
+                if (houseNumber.isNotBlank()) append(" $houseNumber")
+            }
+            if (city.isNotBlank()) {
+                if (isNotEmpty()) append(", ")
+                append(city)
+            }
+        }.ifBlank { "Nelle vicinanze" }
+
+        val distance = haversineMeters(userLat, userLon, lat, lon)
+        val dedupeKey = "${displayName.lowercase(Locale.ROOT)}_${distance / 40}"
+        if (!seenKeys.add(dedupeKey)) return null
+
+        return NearbyPlace(
+            osmId = osmId,
+            name = displayName,
+            brand = brand.ifBlank { displayName },
+            shopType = shopType,
+            shopTypeLabel = mapShopTypeToLabel(shopType),
+            address = address,
+            latitude = lat,
+            longitude = lon,
+            distanceMeters = distance,
+            openingHours = tags["opening_hours"]?.trim()?.ifBlank { null }
+        )
     }
 
     private fun mapShopTypeToLabel(type: String): String = when (type) {

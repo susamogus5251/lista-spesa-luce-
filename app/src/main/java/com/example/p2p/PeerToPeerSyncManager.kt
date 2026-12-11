@@ -797,7 +797,8 @@ class PeerToPeerSyncManager(
                 val profile = currentProfile ?: return@withContext PeerSyncResult.FAILED
                 val localDigest = repository.computeFamilyDigest(familyId) ?: return@withContext PeerSyncResult.FAILED
                 val knownPeer = repository.getKnownPeer(peer.endpointKey)
-                val sinceMillis = knownPeer?.lastSyncedAtMillis ?: 0L
+                val rawSince = knownPeer?.lastSyncedAtMillis ?: 0L
+                val sinceMillis = if (rawSince > 0L) (rawSince - 50L).coerceAtLeast(1L) else 0L
 
                 val pingReq = JSONObject().apply {
                     put("type", "SYNC_PING")
@@ -839,7 +840,8 @@ class PeerToPeerSyncManager(
                             onRemoteSyncEvents(familyId, events)
                         }
 
-                        val serverSinceMillis = pingResp.optLong("sinceMillis", 0L)
+                        val rawServerSince = pingResp.optLong("sinceMillis", 0L)
+                        val serverSinceMillis = if (rawServerSince > 0L) (rawServerSince - 50L).coerceAtLeast(1L) else 0L
                         val deltaToPush = repository.buildDeltaSnapshot(familyId, serverSinceMillis)
                         if (deltaToPush != null &&
                             (serverSinceMillis == 0L || deltaToPush.items.isNotEmpty() || deltaToPush.members.isNotEmpty() || deltaToPush.activities.isNotEmpty())
@@ -987,12 +989,14 @@ class PeerToPeerSyncManager(
                         }
                     } else {
                         val peerKey = if (!remoteIp.isNullOrBlank() && senderPort > 0) "$remoteIp:$senderPort" else ""
-                        val serverSinceMillis = if (peerKey.isNotBlank()) {
+                        val rawServerSince = if (peerKey.isNotBlank()) {
                             repository.getKnownPeer(peerKey)?.lastSyncedAtMillis ?: 0L
                         } else {
                             0L
                         }
-                        val delta = repository.buildDeltaSnapshot(familyId, clientSinceMillis)
+                        val serverSinceMillis = if (rawServerSince > 0L) (rawServerSince - 50L).coerceAtLeast(1L) else 0L
+                        val safeClientSince = if (clientSinceMillis > 0L) (clientSinceMillis - 50L).coerceAtLeast(1L) else 0L
+                        val delta = repository.buildDeltaSnapshot(familyId, safeClientSince)
                         JSONObject().apply {
                             put("type", "SYNC_DELTA_NEEDED")
                             put("sinceMillis", serverSinceMillis)

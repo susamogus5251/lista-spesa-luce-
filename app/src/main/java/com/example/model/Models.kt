@@ -209,7 +209,7 @@ data class StoreProductGroup(
 )
 
 enum class StoreSortMode(val label: String) {
-    MOST_PRODUCTS("Più articoli diversi"),
+    MOST_PRODUCTS("Più articoli"),
     NEAREST("Più vicini"),
     WITH_OFFERS("Con offerte")
 }
