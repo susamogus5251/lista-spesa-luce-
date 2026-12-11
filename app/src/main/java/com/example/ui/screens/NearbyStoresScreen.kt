@@ -1,0 +1,729 @@
+package com.example.ui.screens
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Directions
+import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Route
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.example.model.LocationState
+import com.example.model.StoreMatchedProduct
+import com.example.model.StoreProductGroup
+import com.example.model.StoreSortMode
+import com.example.model.UiState
+
+@Composable
+fun NearbyStoresScreen(
+    pendingItemsCount: Int,
+    locationState: LocationState?,
+    searchRadiusMeters: Int,
+    sortMode: StoreSortMode,
+    storeGroupsUi: UiState<List<StoreProductGroup>>,
+    hasSearched: Boolean,
+    onUseGpsLocation: () -> Unit,
+    onSearchAddress: (String) -> Unit,
+    onRadiusChange: (Int) -> Unit,
+    onSortModeChange: (StoreSortMode) -> Unit,
+    onRefreshStores: () -> Unit
+) {
+    val context = LocalContext.current
+    var addressQuery by remember { mutableStateOf("") }
+    var permissionDeniedNote by remember { mutableStateOf(false) }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            permissionDeniedNote = false
+            onUseGpsLocation()
+        } else {
+            permissionDeniedNote = true
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Location & Radius Controls
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            tonalElevation = 1.dp,
+            shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Negozi & Offerte Vicini",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = locationState?.let { "Zona: ${it.label}" }
+                                ?: "Scegli la posizione per cercare supermercati e negozi",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (locationState != null) {
+                        IconButton(
+                            onClick = onRefreshStores,
+                            modifier = Modifier.testTag("refresh_stores_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "Aggiorna ricerca negozi"
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = addressQuery,
+                        onValueChange = { addressQuery = it },
+                        placeholder = { Text("Città o indirizzo (es. Milano)") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("store_address_input"),
+                        shape = RoundedCornerShape(14.dp),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(
+                            onSearch = {
+                                if (addressQuery.isNotBlank()) onSearchAddress(addressQuery)
+                            }
+                        )
+                    )
+                    Button(
+                        onClick = {
+                            if (addressQuery.isNotBlank()) onSearchAddress(addressQuery)
+                        },
+                        enabled = addressQuery.isNotBlank(),
+                        modifier = Modifier
+                            .height(54.dp)
+                            .testTag("search_address_button"),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(Icons.Filled.Search, contentDescription = "Cerca zona")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val granted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (granted) {
+                                permissionDeniedNote = false
+                                onUseGpsLocation()
+                            } else {
+                                locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                            }
+                        },
+                        modifier = Modifier
+                            .height(54.dp)
+                            .testTag("use_gps_button"),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(Icons.Filled.MyLocation, contentDescription = "Usa GPS")
+                    }
+                }
+
+                if (permissionDeniedNote) {
+                    Text(
+                        text = "Permesso posizione negato: puoi comunque inserire manualmente la tua città o via qui sopra.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+
+                // Radius & Sort chips
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(1000 to "1 km", 2500 to "2,5 km", 5000 to "5 km").forEach { (meters, label) ->
+                        FilterChip(
+                            selected = searchRadiusMeters == meters,
+                            onClick = { onRadiusChange(meters) },
+                            label = { Text(label) }
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                    StoreSortMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = sortMode == mode,
+                            onClick = { onSortModeChange(mode) },
+                            label = { Text(mode.label) }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Results body
+        when (storeGroupsUi) {
+            is UiState.Loading -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    CircularProgressIndicator()
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = "Ricerca negozi vicini su OpenStreetMap e analisi prodotti/offerte...",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            is UiState.Error -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(20.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                        shape = RoundedCornerShape(20.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = storeGroupsUi.message,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            if (locationState != null) {
+                                Button(onClick = onRefreshStores) {
+                                    Text("Riprova")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            is UiState.Success -> {
+                val groups = storeGroupsUi.data
+                if (!hasSearched) {
+                    InitialStoreDiscoveryPrompt(
+                        pendingItemsCount = pendingItemsCount,
+                        onSearchDefaultCity = { city ->
+                            addressQuery = city
+                            onSearchAddress(city)
+                        }
+                    )
+                } else if (groups.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Nessun negozio trovato nel raggio selezionato. Prova ad ampliare il raggio a 5 km o cambiare località.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        val bestStore = groups.maxByOrNull { it.matchedProducts.size }
+                        if (bestStore != null && bestStore.totalRequestedItems > 0) {
+                            item(key = "efficient_trip_summary") {
+                                EfficientTripSummaryCard(
+                                    groups = groups,
+                                    bestStore = bestStore
+                                )
+                            }
+                        }
+
+                        item(key = "offers_disclaimer") {
+                            Surface(
+                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.LocalOffer,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Negozi ordinati per quanti articoli diversi della lista puoi prendere in un unico viaggio. Le offerte sono indicative per insegna e stagione.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                                    )
+                                }
+                            }
+                        }
+
+                        items(groups, key = { it.store.osmId }) { group ->
+                            StoreMatchGroupCard(
+                                group = group,
+                                onOpenMap = {
+                                    val uri = Uri.parse(
+                                        "geo:${group.store.latitude},${group.store.longitude}?q=${Uri.encode(group.store.name)}"
+                                    )
+                                    val intent = Intent(Intent.ACTION_VIEW, uri)
+                                    runCatching { context.startActivity(intent) }
+                                }
+                            )
+                        }
+
+                        item(key = "stores_bottom_spacer") {
+                            Spacer(modifier = Modifier.height(72.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StoreMatchGroupCard(
+    group: StoreProductGroup,
+    onOpenMap: () -> Unit
+) {
+    val store = group.store
+    val distanceLabel = if (store.distanceMeters < 1000) {
+        "${store.distanceMeters} m"
+    } else {
+        String.format("%.1f km", store.distanceMeters / 1000.0)
+    }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("store_group_${store.osmId}"),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        shape = RoundedCornerShape(22.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = store.shopTypeLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                        Text(
+                            text = distanceLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = store.name,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = store.address,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                IconButton(
+                    onClick = onOpenMap,
+                    modifier = Modifier.testTag("open_map_${store.osmId}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Directions,
+                        contentDescription = "Indicazioni stradali",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
+            // Product Coverage & Offers Summary Bar
+            if (group.totalRequestedItems > 0) {
+                val ratio = (group.matchedProducts.size.toFloat() / group.totalRequestedItems.toFloat())
+                    .coerceIn(0f, 1f)
+                val percent = (ratio * 100).toInt()
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${group.matchedProducts.size} su ${group.totalRequestedItems} articoli diversi ($percent%)",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (group.matchedProducts.size >= group.totalRequestedItems) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text(
+                                        text = "1 solo viaggio",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                            if (group.offersCount > 0) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text(
+                                        text = "${group.offersCount} offerte",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    LinearProgressIndicator(
+                        progress = { ratio },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(7.dp)
+                            .clip(RoundedCornerShape(4.dp)),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant
+                    )
+                    if (group.missingItemNames.isNotEmpty()) {
+                        Text(
+                            text = "Da prendere altrove: ${group.missingItemNames.joinToString(", ")}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            if (group.storeSummaryNote.isNotBlank()) {
+                Text(
+                    text = group.storeSummaryNote,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            if (group.matchedProducts.isNotEmpty()) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    group.matchedProducts.forEach { prod ->
+                        MatchedProductRow(product = prod)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MatchedProductRow(product: StoreMatchedProduct) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top
+    ) {
+        Icon(
+            imageVector = Icons.Filled.CheckCircle,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier
+                .padding(top = 2.dp)
+                .size(16.dp)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "${product.itemName} (${product.requestedQuantity})",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (product.hasOffer && !product.offerBadge.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = product.offerBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+            Text(
+                text = buildString {
+                    append("Reparto: ${product.department}")
+                    if (!product.offerDetails.isNullOrBlank()) {
+                        append(" • ${product.offerDetails}")
+                    }
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun InitialStoreDiscoveryPrompt(
+    pendingItemsCount: Int,
+    onSearchDefaultCity: (String) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(72.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Storefront,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(38.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+        Text(
+            text = "Trova cosa puoi comprare vicino a te",
+            style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.onBackground
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = if (pendingItemsCount > 0) {
+                "Hai $pendingItemsCount articoli diversi da prendere: usa il GPS o cerca una città per vedere in quale negozio ne trovi di più in un solo viaggio."
+            } else {
+                "Aggiungi qualche articolo alla lista, poi usa il GPS o cerca una città per ottimizzare i tuoi acquisti nei negozi vicini."
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(16.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("Milano", "Roma", "Torino").forEach { city ->
+                OutlinedButton(
+                    onClick = { onSearchDefaultCity(city) }
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.LocationOn,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(city)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EfficientTripSummaryCard(
+    groups: List<StoreProductGroup>,
+    bestStore: StoreProductGroup
+) {
+    val total = bestStore.totalRequestedItems
+    val bestCount = bestStore.matchedProducts.size
+    val missingLower = bestStore.missingItemNames.map { it.lowercase() }.toSet()
+
+    // Find a complementary second store that covers the most missing items
+    val complementaryStore = if (missingLower.isNotEmpty()) {
+        groups
+            .filter { it.store.osmId != bestStore.store.osmId }
+            .maxByOrNull { candidate ->
+                candidate.matchedProducts.count { it.itemName.lowercase() in missingLower }
+            }
+            ?.takeIf { candidate ->
+                candidate.matchedProducts.any { it.itemName.lowercase() in missingLower }
+            }
+    } else {
+        null
+    }
+
+    val complementaryCoverCount = complementaryStore?.matchedProducts?.count {
+        it.itemName.lowercase() in missingLower
+    } ?: 0
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("efficient_trip_summary_card"),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+        shape = RoundedCornerShape(20.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Route,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .size(22.dp)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Percorso spesa più efficiente",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    fontWeight = FontWeight.Bold
+                )
+                val summaryText = if (bestCount >= total) {
+                    "Un solo viaggio basta: da ${bestStore.store.name} trovi tutti i $total articoli diversi della lista."
+                } else if (complementaryStore != null && complementaryCoverCount > 0) {
+                    val combinedTotal = (bestCount + complementaryCoverCount).coerceAtMost(total)
+                    "Da ${bestStore.store.name} prendi $bestCount su $total articoli diversi. Aggiungendo ${complementaryStore.store.name} arrivi a $combinedTotal su $total in sole 2 fermate."
+                } else {
+                    "Da ${bestStore.store.name} prendi il maggior numero di articoli diversi: $bestCount su $total."
+                }
+                Text(
+                    text = summaryText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
+        }
+    }
+}
+

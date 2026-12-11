@@ -1,0 +1,295 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidInviteCode(code) {
+      return code is string && code.size() >= 6 && code.size() <= 8 && code.matches('^[A-Z0-9]+$');
+    }
+
+    function isValidMemberUidsList(uids) {
+      return uids is list && uids.size() >= 1 && uids.size() <= 15 && uids[0] is string;
+    }
+
+    // --- Entity Validators ---
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 150)) &&
+             (!('activeFamilyId' in data) || (data.activeFamilyId is string && isValidId(data.activeFamilyId))) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidFamily(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 50 &&
+             isValidInviteCode(data.inviteCode) &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             isValidMemberUidsList(data.memberUids) &&
+             data.ownerId in data.memberUids &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidFamilyInvite(data) {
+      return isValidId(data.familyId) &&
+             data.familyName is string && data.familyName.size() >= 1 && data.familyName.size() <= 50 &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidFamilyMember(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             isValidId(data.familyId) &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+             data.role in ['OWNER', 'MEMBER'] &&
+             isValidMemberUidsList(data.memberUids) &&
+             data.userId in data.memberUids &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidShoppingItem(data) {
+      return isValidId(data.familyId) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.quantity is int && data.quantity >= 1 && data.quantity <= 999 &&
+             data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 20 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 160)) &&
+             data.checked is bool &&
+             data.addedByUid is string && data.addedByUid.size() >= 1 && data.addedByUid.size() <= 128 &&
+             data.addedByName is string && data.addedByName.size() >= 1 && data.addedByName.size() <= 60 &&
+             (!('checkedByUid' in data) || (data.checkedByUid is string && data.checkedByUid.size() <= 128)) &&
+             (!('checkedByName' in data) || (data.checkedByName is string && data.checkedByName.size() <= 60)) &&
+             isValidMemberUidsList(data.memberUids) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidFamilyActivity(data) {
+      return isValidId(data.familyId) &&
+             isValidId(data.itemId) &&
+             data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 80 &&
+             data.action in ['ADDED', 'CHECKED', 'UNCHECKED', 'REMOVED'] &&
+             data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+             data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 60 &&
+             isValidMemberUidsList(data.memberUids) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Private User Profiles (strict owner isolation)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if isSignedIn() && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'activeFamilyId', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'activeFamilyId', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // 2. Family Invite Code Lookup (get by exact code only; list blocked to prevent scraping)
+    match /family_invites/{inviteCode} {
+      allow get: if isSignedIn() && isValidInviteCode(inviteCode);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidInviteCode(inviteCode) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().keys().hasAll(['familyId', 'familyName', 'ownerId', 'createdAt']) &&
+                       incoming().keys().hasOnly(['familyId', 'familyName', 'ownerId', 'createdAt']) &&
+                       isValidFamilyInvite(incoming()) &&
+                       existsAfter(/databases/$(database)/documents/families/$(incoming().familyId));
+
+      allow update: if false;
+
+      allow delete: if isSignedIn() &&
+                       isValidInviteCode(inviteCode) &&
+                       existing().ownerId == request.auth.uid;
+    }
+
+    // 3. Families
+    match /families/{familyId} {
+      allow get: if isSignedIn() && isValidId(familyId) && request.auth.uid in existing().memberUids;
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(familyId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().memberUids == [request.auth.uid] &&
+                       incoming().keys().hasAll(['name', 'inviteCode', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'inviteCode', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       isValidFamily(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(familyId) &&
+                       isValidFamily(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action 1: Owner renames family or manages membership
+                         (request.auth.uid == existing().ownerId &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'memberUids', 'updatedAt'])) ||
+                         // Action 2: Authenticated user joins via invite code (adds only themselves)
+                         (!(request.auth.uid in existing().memberUids) &&
+                          request.auth.uid in incoming().memberUids &&
+                          incoming().memberUids.hasAll(existing().memberUids) &&
+                          incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])) ||
+                         // Action 3: Non-owner member leaves family (removes only themselves)
+                         (request.auth.uid in existing().memberUids &&
+                          request.auth.uid != existing().ownerId &&
+                          !(request.auth.uid in incoming().memberUids) &&
+                          existing().memberUids.hasAll(incoming().memberUids) &&
+                          incoming().memberUids.size() == existing().memberUids.size() - 1 &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']))
+                       );
+
+      allow delete: if isSignedIn() && isValidId(familyId) && request.auth.uid == existing().ownerId;
+
+      // 4. Family Members Subcollection (denormalized memberUids for O(1) list rule)
+      match /members/{memberId} {
+        allow get: if isSignedIn() && isValidId(familyId) && isValidId(memberId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(familyId) &&
+                         isValidId(memberId) &&
+                         memberId == request.auth.uid &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().familyId == familyId &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().keys().hasAll(['userId', 'familyId', 'displayName', 'role', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'familyId', 'displayName', 'role', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         isValidFamilyMember(incoming()) &&
+                         existsAfter(/databases/$(database)/documents/families/$(familyId)) &&
+                         request.auth.uid in getAfter(/databases/$(database)/documents/families/$(familyId)).data.memberUids &&
+                         ((incoming().role == 'OWNER' && getAfter(/databases/$(database)/documents/families/$(familyId)).data.ownerId == request.auth.uid) ||
+                          (incoming().role == 'MEMBER' && getAfter(/databases/$(database)/documents/families/$(familyId)).data.ownerId != request.auth.uid));
+
+        allow update: if isSignedIn() &&
+                         isValidId(familyId) &&
+                         isValidId(memberId) &&
+                         isValidFamilyMember(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().familyId == existing().familyId &&
+                         incoming().role == existing().role &&
+                         incoming().createdAt == existing().createdAt && (
+                           // Self updates displayName
+                           (request.auth.uid == memberId &&
+                            request.auth.uid in existing().memberUids &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])) ||
+                           // Sync denormalized memberUids to match parent family
+                           (request.auth.uid in get(/databases/$(database)/documents/families/$(familyId)).data.memberUids &&
+                            incoming().memberUids == get(/databases/$(database)/documents/families/$(familyId)).data.memberUids &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']))
+                         );
+
+        allow delete: if isSignedIn() &&
+                         isValidId(familyId) &&
+                         isValidId(memberId) &&
+                         (request.auth.uid == memberId ||
+                          request.auth.uid == get(/databases/$(database)/documents/families/$(familyId)).data.ownerId);
+      }
+
+      // 5. Shopping Items Subcollection (denormalized memberUids for O(1) list rule)
+      match /items/{itemId} {
+        allow get: if isSignedIn() && isValidId(familyId) && isValidId(itemId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(familyId) &&
+                         isValidId(itemId) &&
+                         incoming().familyId == familyId &&
+                         incoming().addedByUid == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().keys().hasAll(['familyId', 'name', 'quantity', 'unit', 'category', 'checked', 'addedByUid', 'addedByName', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['familyId', 'name', 'quantity', 'unit', 'category', 'note', 'checked', 'addedByUid', 'addedByName', 'checkedByUid', 'checkedByName', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         isValidShoppingItem(incoming()) &&
+                         exists(/databases/$(database)/documents/families/$(familyId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/families/$(familyId)).data.memberUids;
+
+        allow update: if isSignedIn() &&
+                         isValidId(familyId) &&
+                         isValidId(itemId) &&
+                         isValidShoppingItem(incoming()) &&
+                         incoming().familyId == existing().familyId &&
+                         incoming().addedByUid == existing().addedByUid &&
+                         incoming().addedByName == existing().addedByName &&
+                         incoming().createdAt == existing().createdAt && (
+                           // Action 1: Toggle checked state by any family member
+                           (request.auth.uid in existing().memberUids &&
+                            'checkedByUid' in incoming() &&
+                            incoming().checkedByUid == request.auth.uid &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['checked', 'checkedByUid', 'checkedByName', 'updatedAt'])) ||
+                           // Action 2: Edit item details by any family member
+                           (request.auth.uid in existing().memberUids &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'quantity', 'unit', 'category', 'note', 'updatedAt'])) ||
+                           // Action 3: Sync memberUids when family membership changes
+                           (request.auth.uid in get(/databases/$(database)/documents/families/$(familyId)).data.memberUids &&
+                            incoming().memberUids == get(/databases/$(database)/documents/families/$(familyId)).data.memberUids &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']))
+                         );
+
+        allow delete: if isSignedIn() && isValidId(familyId) && isValidId(itemId) && request.auth.uid in existing().memberUids;
+      }
+
+      // 6. Family Activity Feed Subcollection (denormalized memberUids for O(1) list rule)
+      match /activity/{activityId} {
+        allow get: if isSignedIn() && isValidId(familyId) && isValidId(activityId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(familyId) &&
+                         isValidId(activityId) &&
+                         incoming().familyId == familyId &&
+                         incoming().actorUid == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().keys().hasAll(['familyId', 'itemId', 'itemName', 'action', 'actorUid', 'actorName', 'memberUids', 'createdAt']) &&
+                         incoming().keys().hasOnly(['familyId', 'itemId', 'itemName', 'action', 'actorUid', 'actorName', 'memberUids', 'createdAt']) &&
+                         isValidFamilyActivity(incoming()) &&
+                         exists(/databases/$(database)/documents/families/$(familyId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/families/$(familyId)).data.memberUids;
+
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(familyId) && isValidId(activityId) && request.auth.uid in existing().memberUids;
+      }
+    }
+  }
+}

@@ -1,0 +1,199 @@
+package com.example.model
+
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+
+sealed interface UiState<out T> {
+    data object Loading : UiState<Nothing>
+    data class Success<T>(val data: T) : UiState<T>
+    data class Error(val message: String) : UiState<Nothing>
+}
+
+enum class GroceryCategory(val label: String) {
+    ORTOFRUTTA("Ortofrutta"),
+    LATTICINI("Latticini & Uova"),
+    PANETTERIA("Panetteria"),
+    CARNE_PESCE("Carne & Pesce"),
+    DISPENSA("Dispensa"),
+    BEVANDE("Bevande"),
+    CASA_IGIENE("Casa & Igiene"),
+    ALTRO("Altro");
+
+    companion object {
+        fun fromRaw(raw: String?): GroceryCategory =
+            entries.firstOrNull {
+                it.label.equals(raw, ignoreCase = true) || it.name.equals(raw, ignoreCase = true)
+            } ?: ALTRO
+    }
+}
+
+enum class ActivityAction {
+    ADDED,
+    CHECKED,
+    UNCHECKED,
+    REMOVED;
+
+    companion object {
+        fun fromRaw(raw: String?): ActivityAction =
+            entries.firstOrNull { it.name == raw } ?: ADDED
+    }
+}
+
+object FamilyRoles {
+    const val OWNER = "OWNER"
+    const val MEMBER = "MEMBER"
+}
+
+@Entity(tableName = "local_profiles")
+data class LocalUserProfile(
+    @PrimaryKey val profileId: String,
+    val username: String,
+    val activeFamilyId: String? = null,
+    val isActive: Boolean = true,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "families")
+data class Family(
+    @PrimaryKey val id: String,
+    val name: String,
+    val inviteCode: String,
+    val ownerProfileId: String,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+    val deleted: Boolean = false
+)
+
+@Entity(tableName = "family_members")
+data class FamilyMember(
+    @PrimaryKey val id: String,
+    val familyId: String,
+    val profileId: String,
+    val username: String,
+    val role: String = FamilyRoles.MEMBER,
+    val joinedAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+    val removed: Boolean = false
+)
+
+@Entity(tableName = "shopping_items")
+data class ShoppingItem(
+    @PrimaryKey val id: String,
+    val familyId: String,
+    val name: String,
+    val quantity: Long = 1L,
+    val unit: String = "pz",
+    val category: String = GroceryCategory.ALTRO.label,
+    val note: String? = null,
+    val checked: Boolean = false,
+    val addedByProfileId: String,
+    val addedByName: String,
+    val checkedByProfileId: String? = null,
+    val checkedByName: String? = null,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+    val deleted: Boolean = false
+)
+
+@Entity(tableName = "family_activities")
+data class FamilyActivity(
+    @PrimaryKey val id: String,
+    val familyId: String,
+    val itemId: String,
+    val itemName: String,
+    val action: String = ActivityAction.ADDED.name,
+    val actorProfileId: String,
+    val actorName: String,
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+// Peer-to-Peer Domain Models
+data class DiscoveredPeer(
+    val serviceName: String,
+    val hostAddress: String,
+    val port: Int,
+    val profileId: String,
+    val username: String,
+    val familyId: String? = null,
+    val familyName: String? = null,
+    val isManual: Boolean = false,
+    val lastSeenMillis: Long = System.currentTimeMillis()
+) {
+    val endpointKey: String get() = "$hostAddress:$port"
+}
+
+data class P2pNodeStatus(
+    val isListening: Boolean = false,
+    val isDiscovering: Boolean = false,
+    val localIpAddress: String? = null,
+    val localPort: Int = 0,
+    val statusMessage: String = "Inizializzazione rete P2P...",
+    val lastSyncMillis: Long? = null
+)
+
+data class FamilySyncSnapshot(
+    val family: Family,
+    val members: List<FamilyMember>,
+    val items: List<ShoppingItem>,
+    val activities: List<FamilyActivity>
+)
+
+data class RemoteSyncEvents(
+    val addedItems: List<ShoppingItem> = emptyList(),
+    val checkedItems: List<ShoppingItem> = emptyList(),
+    val uncheckedItems: List<ShoppingItem> = emptyList(),
+    val removedLocalUser: Boolean = false
+)
+
+// Nearby Stores & Offers Domain Models
+data class LocationState(
+    val latitude: Double,
+    val longitude: Double,
+    val label: String,
+    val isFromGps: Boolean
+)
+
+data class NearbyPlace(
+    val osmId: String,
+    val name: String,
+    val brand: String,
+    val shopType: String,
+    val shopTypeLabel: String,
+    val address: String,
+    val latitude: Double,
+    val longitude: Double,
+    val distanceMeters: Int,
+    val openingHours: String? = null
+)
+
+data class StoreMatchedProduct(
+    val itemName: String,
+    val requestedQuantity: String,
+    val department: String,
+    val hasOffer: Boolean,
+    val offerBadge: String? = null,
+    val offerDetails: String? = null
+)
+
+data class StoreProductGroup(
+    val store: NearbyPlace,
+    val matchedProducts: List<StoreMatchedProduct>,
+    val missingItemNames: List<String> = emptyList(),
+    val totalRequestedItems: Int,
+    val offersCount: Int,
+    val storeSummaryNote: String = ""
+)
+
+enum class StoreSortMode(val label: String) {
+    MOST_PRODUCTS("Più articoli diversi"),
+    NEAREST("Più vicini"),
+    WITH_OFFERS("Con offerte")
+}
+
+data class LiveAlertBanner(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val isCheckAction: Boolean
+)

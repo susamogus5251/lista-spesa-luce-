@@ -1,0 +1,123 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile and active family reference (PII isolated to owner).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "displayName": { "type": "string", "description": "Display name shown to family members." },
+        "email": { "type": "string", "description": "Owner email address (private)." },
+        "activeFamilyId": { "type": "string", "description": "Currently selected family group ID." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "displayName", "createdAt", "updatedAt"]
+    },
+    "Family": {
+      "title": "Family",
+      "description": "Shared family household group for synced shopping lists.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Family display name." },
+        "inviteCode": { "type": "string", "description": "6-character invite code for joining." },
+        "ownerId": { "type": "string", "description": "Creator UID." },
+        "memberUids": { "type": "array", "description": "Bounded list of member UIDs (max 15)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["name", "inviteCode", "ownerId", "memberUids", "createdAt", "updatedAt"]
+    },
+    "FamilyInvite": {
+      "title": "FamilyInvite",
+      "description": "Invite code lookup document mapping inviteCode to familyId.",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string", "description": "Target family document ID." },
+        "familyName": { "type": "string", "description": "Target family name." },
+        "ownerId": { "type": "string", "description": "Owner UID of the family." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." }
+      },
+      "required": ["familyId", "familyName", "ownerId", "createdAt"]
+    },
+    "FamilyMember": {
+      "title": "FamilyMember",
+      "description": "Public within-family member profile (no PII email).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Member UID." },
+        "familyId": { "type": "string", "description": "Parent family ID." },
+        "displayName": { "type": "string", "description": "Member display name." },
+        "role": { "type": "string", "enum": ["OWNER", "MEMBER"], "description": "Member role." },
+        "memberUids": { "type": "array", "description": "Denormalized family member UIDs for flat list rules." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["userId", "familyId", "displayName", "role", "memberUids", "createdAt", "updatedAt"]
+    },
+    "ShoppingItem": {
+      "title": "ShoppingItem",
+      "description": "Synced grocery item belonging to a family.",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string", "description": "Parent family ID." },
+        "name": { "type": "string", "description": "Item name." },
+        "quantity": { "type": "integer", "description": "Item quantity (>= 1)." },
+        "unit": { "type": "string", "description": "Unit label (pz, kg, g, L, conf)." },
+        "category": { "type": "string", "description": "Grocery aisle category." },
+        "note": { "type": "string", "description": "Optional note or preferred brand." },
+        "checked": { "type": "boolean", "description": "Whether the item has been checked off." },
+        "addedByUid": { "type": "string", "description": "UID of member who added the item." },
+        "addedByName": { "type": "string", "description": "Name of member who added the item." },
+        "checkedByUid": { "type": "string", "description": "UID of member who last checked/unchecked." },
+        "checkedByName": { "type": "string", "description": "Name of member who last checked/unchecked." },
+        "memberUids": { "type": "array", "description": "Denormalized member UIDs for flat list authorization." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["familyId", "name", "quantity", "unit", "category", "checked", "addedByUid", "addedByName", "memberUids", "createdAt", "updatedAt"]
+    },
+    "FamilyActivity": {
+      "title": "FamilyActivity",
+      "description": "Real-time family activity log entry for added/checked items.",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string", "description": "Parent family ID." },
+        "itemId": { "type": "string", "description": "Related shopping item ID." },
+        "itemName": { "type": "string", "description": "Item name snapshot." },
+        "action": { "type": "string", "enum": ["ADDED", "CHECKED", "UNCHECKED", "REMOVED"], "description": "Action type." },
+        "actorUid": { "type": "string", "description": "UID of member performing action." },
+        "actorName": { "type": "string", "description": "Display name of member performing action." },
+        "memberUids": { "type": "array", "description": "Denormalized member UIDs." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["familyId", "itemId", "itemName", "action", "actorUid", "actorName", "memberUids", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and active family preference."
+    },
+    "/families/{familyId}": {
+      "schema": { "$ref": "#/entities/Family" },
+      "description": "Shared family household records."
+    },
+    "/family_invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/FamilyInvite" },
+      "description": "Lookup table mapping inviteCode to familyId without exposing full family list."
+    },
+    "/families/{familyId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/FamilyMember" },
+      "description": "Member display profiles within a family."
+    },
+    "/families/{familyId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/ShoppingItem" },
+      "description": "Synced family shopping list items."
+    },
+    "/families/{familyId}/activity/{activityId}": {
+      "schema": { "$ref": "#/entities/FamilyActivity" },
+      "description": "Real-time family shopping activity feed."
+    }
+  }
+}

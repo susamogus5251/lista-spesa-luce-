@@ -1,0 +1,6 @@
+{
+  "name": "SpesaVicino",
+  "description": "Lista della spesa sincronizzata in famiglia con notifiche in tempo reale e ricerca negozi e offerte nelle vicinanze.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
