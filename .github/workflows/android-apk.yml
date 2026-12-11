@@ -16,6 +16,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 21
         uses: actions/setup-java@v5
@@ -111,16 +113,6 @@ jobs:
           path: SpesaVicino-release.apk
           retention-days: 30
 
-      - name: Create GitHub Release on version tag
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            SpesaVicino-debug.apk
-            SpesaVicino-release.apk
-          fail_on_unmatched_files: false
-          generate_release_notes: true
-
       - name: Run unit and Robolectric tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon
 
@@ -131,3 +123,57 @@ jobs:
           name: unit-test-report
           path: app/build/reports/tests/testDebugUnitTest/
           retention-days: 7
+
+      - name: Publish or update Latest GitHub Release
+        if: github.event_name == 'push' && github.ref_type == 'branch' && !contains(github.event.head_commit.message, '[skip ci]')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          FILES="SpesaVicino-debug.apk"
+          if [ -f SpesaVicino-release.apk ]; then
+            FILES="$FILES SpesaVicino-release.apk"
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f latest "$GITHUB_SHA"
+          git push -f origin latest || true
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest $FILES --clobber
+            gh release edit latest \
+              --title "SpesaVicino Latest APK" \
+              --notes "Automated APK build for commit ${GITHUB_SHA::7}."
+          else
+            gh release create latest $FILES \
+              --target "$GITHUB_SHA" \
+              --title "SpesaVicino Latest APK" \
+              --notes "Automated APK build for commit ${GITHUB_SHA::7}." \
+              --latest
+          fi
+
+      - name: Create GitHub Release on version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            SpesaVicino-debug.apk
+            SpesaVicino-release.apk
+          fail_on_unmatched_files: false
+          generate_release_notes: true
+
+      - name: Update APK in repository
+        if: github.event_name == 'push' && github.ref_type == 'branch' && !contains(github.event.head_commit.message, '[skip ci]')
+        run: |
+          mkdir -p apk
+          cp SpesaVicino-debug.apk apk/SpesaVicino-debug.apk
+          if [ -f SpesaVicino-release.apk ]; then
+            cp SpesaVicino-release.apk apk/SpesaVicino-release.apk
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add apk/
+          if ! git diff --cached --quiet; then
+            git commit -m "Update built APK [skip ci]"
+            if ! git push origin "HEAD:${GITHUB_REF_NAME}"; then
+              echo "::warning::Could not push updated APK to ${GITHUB_REF_NAME}. The APK is still available under Releases (latest) and Actions Artifacts."
+            fi
+          fi

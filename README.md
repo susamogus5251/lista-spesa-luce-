@@ -12,12 +12,11 @@ Applicazione Android in Kotlin e Jetpack Compose per la gestione di una **lista 
 
 ## Generazione automatica dell'APK su GitHub
 
-Il repository include il workflow GitHub Actions `.github/workflows/android-apk.yml` che esegue automaticamente i test e compila l'APK installabile:
+L'APK compilato è disponibile direttamente nel repository in `apk/SpesaVicino-debug.apk` e viene rigenerato automaticamente dal workflow `.github/workflows/android-apk.yml` ad ogni push:
 
-1. Carica il progetto su GitHub (branch `main` o `master`).
-2. Vai nella scheda **Actions** del repository su GitHub: il workflow **Build SpesaVicino APK** parte automaticamente ad ogni push o pull request (oppure puoi avviarlo manualmente con **Run workflow**).
-3. Al termine dell'esecuzione, scarica l'artifact **`SpesaVicino-debug-apk`** (`SpesaVicino-debug.apk`) e installalo direttamente sul dispositivo Android.
-4. *(Opzionale)* Se crei un tag Git (es. `v1.0.0`), GitHub creerà automaticamente una **Release** con il file `.apk` allegato.
+1. Vai nella sezione **Releases** del repository su GitHub (**SpesaVicino Latest APK**) oppure apri il file `apk/SpesaVicino-debug.apk` direttamente nel repository.
+2. In alternativa, nella scheda **Actions** -> ultimo workflow **Build SpesaVicino APK**, puoi scaricare l'artifact **`SpesaVicino-debug-apk`**.
+3. *(Opzionale)* Se crei un tag Git (es. `v1.0.0`), GitHub creerà automaticamente una **Release** dedicata con il file `.apk` allegato.
 
 ### APK Release firmato (opzionale)
 
