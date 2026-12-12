@@ -6,6 +6,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -73,6 +75,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -106,6 +109,7 @@ fun NearbyStoresScreen(
     var addressQuery by remember { mutableStateOf("") }
     var permissionDeniedNote by remember { mutableStateOf(false) }
     var isMapFullScreen by remember { mutableStateOf(false) }
+    var expandSearchInMapMode by remember { mutableStateOf(false) }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -118,12 +122,13 @@ fun NearbyStoresScreen(
         }
     }
 
+    val showFullSearchControls = !isMapFullScreen || expandSearchInMapMode || !hasSearched
+
     Column(modifier = Modifier.fillMaxSize()) {
-        // Location & Radius Controls
+        // Compact, intuitive Location & Controls Header
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            tonalElevation = 1.dp,
-            shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
+            tonalElevation = 0.dp
         ) {
             Column(
                 modifier = Modifier
@@ -138,106 +143,121 @@ fun NearbyStoresScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Negozi & Offerte Vicini",
+                            text = "Negozi vicini",
                             style = MaterialTheme.typography.headlineSmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = locationState?.let { "Zona: ${it.label}" }
-                                ?: "Scegli la posizione per cercare supermercati e negozi",
+                            text = locationState?.let {
+                                "${it.label} • ${StoreRadiusOptions.formatKm(searchRadiusMeters)}"
+                            } ?: "Scegli dove cercare i supermercati",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    if (locationState != null) {
-                        IconButton(
-                            onClick = onRefreshStores,
-                            modifier = Modifier.testTag("refresh_stores_button")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (isMapFullScreen && hasSearched) {
+                            IconButton(onClick = { expandSearchInMapMode = !expandSearchInMapMode }) {
+                                Icon(
+                                    imageVector = Icons.Filled.Search,
+                                    contentDescription = "Cerca un'altra zona"
+                                )
+                            }
+                        }
+                        if (locationState != null) {
+                            IconButton(
+                                onClick = onRefreshStores,
+                                modifier = Modifier.testTag("refresh_stores_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = "Aggiorna ricerca negozi"
+                                )
+                            }
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = showFullSearchControls) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Refresh,
-                                contentDescription = "Aggiorna ricerca negozi"
+                            OutlinedTextField(
+                                value = addressQuery,
+                                onValueChange = { addressQuery = it },
+                                placeholder = {
+                                    Text(
+                                        text = "Città o via (es. Milano)",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("store_address_input"),
+                                shape = RoundedCornerShape(14.dp),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(
+                                    onSearch = {
+                                        if (addressQuery.isNotBlank()) onSearchAddress(addressQuery)
+                                    }
+                                )
+                            )
+                            Button(
+                                onClick = {
+                                    if (addressQuery.isNotBlank()) onSearchAddress(addressQuery)
+                                },
+                                enabled = addressQuery.isNotBlank(),
+                                contentPadding = PaddingValues(horizontal = 14.dp),
+                                modifier = Modifier
+                                    .height(52.dp)
+                                    .testTag("search_address_button"),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Icon(Icons.Filled.Search, contentDescription = "Cerca zona")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) {
+                                        permissionDeniedNote = false
+                                        onUseGpsLocation()
+                                    } else {
+                                        locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 14.dp),
+                                modifier = Modifier
+                                    .height(52.dp)
+                                    .testTag("use_gps_button"),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Icon(Icons.Filled.MyLocation, contentDescription = "Usa GPS")
+                            }
+                        }
+
+                        if (permissionDeniedNote) {
+                            Text(
+                                text = "Permesso GPS non concesso: scrivi una città qui sopra.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.tertiary
                             )
                         }
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = addressQuery,
-                        onValueChange = { addressQuery = it },
-                        placeholder = {
-                            Text(
-                                text = "Città o via (es. Milano)",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        singleLine = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("store_address_input"),
-                        shape = RoundedCornerShape(14.dp),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(
-                            onSearch = {
-                                if (addressQuery.isNotBlank()) onSearchAddress(addressQuery)
-                            }
-                        )
-                    )
-                    Button(
-                        onClick = {
-                            if (addressQuery.isNotBlank()) onSearchAddress(addressQuery)
-                        },
-                        enabled = addressQuery.isNotBlank(),
-                        contentPadding = PaddingValues(horizontal = 14.dp),
-                        modifier = Modifier
-                            .height(54.dp)
-                            .testTag("search_address_button"),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Icon(Icons.Filled.Search, contentDescription = "Cerca zona")
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            val granted = ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.ACCESS_COARSE_LOCATION
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (granted) {
-                                permissionDeniedNote = false
-                                onUseGpsLocation()
-                            } else {
-                                locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-                            }
-                        },
-                        contentPadding = PaddingValues(horizontal = 14.dp),
-                        modifier = Modifier
-                            .height(54.dp)
-                            .testTag("use_gps_button"),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Icon(Icons.Filled.MyLocation, contentDescription = "Usa GPS")
-                    }
-                }
-
-                if (permissionDeniedNote) {
-                    Text(
-                        text = "Permesso posizione negato: puoi comunque inserire manualmente la tua città o via qui sopra.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.secondary
-                    )
-                }
-
-                // Radius stepper (- / +) from 1 km up to 100 km
+                // Slim Radius Stepper
                 Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -246,7 +266,7 @@ fun NearbyStoresScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -254,13 +274,10 @@ fun NearbyStoresScreen(
                             onClick = { onRadiusChange(StoreRadiusOptions.stepDown(searchRadiusMeters)) },
                             enabled = StoreRadiusOptions.canStepDown(searchRadiusMeters),
                             modifier = Modifier
-                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .sizeIn(minWidth = 48.dp, minHeight = 44.dp)
                                 .testTag("radius_decrease_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Remove,
-                                contentDescription = "Riduci raggio"
-                            )
+                            Icon(Icons.Filled.Remove, contentDescription = "Riduci raggio")
                         }
                         Text(
                             text = "Raggio: ${StoreRadiusOptions.formatKm(searchRadiusMeters)}",
@@ -273,27 +290,28 @@ fun NearbyStoresScreen(
                             onClick = { onRadiusChange(StoreRadiusOptions.stepUp(searchRadiusMeters)) },
                             enabled = StoreRadiusOptions.canStepUp(searchRadiusMeters),
                             modifier = Modifier
-                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .sizeIn(minWidth = 48.dp, minHeight = 44.dp)
                                 .testTag("radius_increase_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Add,
-                                contentDescription = "Aumenta raggio"
-                            )
+                            Icon(Icons.Filled.Add, contentDescription = "Aumenta raggio")
                         }
                     }
                 }
 
-                // View Mode (Lista / Mappa) & Sort chips wrapped cleanly
-                @OptIn(ExperimentalLayoutApi::class)
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                // Single clean scrollable row for Lista / Mappa + Sort
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     FilterChip(
                         selected = !isMapFullScreen,
-                        onClick = { isMapFullScreen = false },
+                        onClick = {
+                            isMapFullScreen = false
+                            expandSearchInMapMode = false
+                        },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.FormatListBulleted,
@@ -302,13 +320,14 @@ fun NearbyStoresScreen(
                             )
                         },
                         label = { Text("Lista") },
-                        modifier = Modifier
-                            .height(34.dp)
-                            .testTag("view_mode_list")
+                        modifier = Modifier.testTag("view_mode_list")
                     )
                     FilterChip(
                         selected = isMapFullScreen,
-                        onClick = { isMapFullScreen = true },
+                        onClick = {
+                            isMapFullScreen = true
+                            expandSearchInMapMode = false
+                        },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Filled.Map,
@@ -317,21 +336,19 @@ fun NearbyStoresScreen(
                             )
                         },
                         label = { Text("Mappa") },
-                        modifier = Modifier
-                            .height(34.dp)
-                            .testTag("view_mode_map")
+                        modifier = Modifier.testTag("view_mode_map")
                     )
                     StoreSortMode.entries.forEach { mode ->
                         FilterChip(
                             selected = sortMode == mode,
                             onClick = { onSortModeChange(mode) },
-                            label = { Text(mode.label) },
-                            modifier = Modifier.height(34.dp)
+                            label = { Text(mode.label) }
                         )
                     }
                 }
             }
         }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
         // Results body
         when (storeGroupsUi) {
@@ -346,9 +363,10 @@ fun NearbyStoresScreen(
                     CircularProgressIndicator()
                     Spacer(modifier = Modifier.height(14.dp))
                     Text(
-                        text = "Ricerca negozi vicini e connessione ai siti web per prezzi e offerte...",
+                        text = "Ricerca negozi vicini e lettura prezzi/offerte dai siti web...",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
                     )
                 }
             }
@@ -399,9 +417,10 @@ fun NearbyStoresScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Nessun negozio trovato nel raggio di ${StoreRadiusOptions.formatKm(searchRadiusMeters)}. Prova ad aumentare il raggio con + o cambiare località.",
+                            text = "Nessun negozio trovato entro ${StoreRadiusOptions.formatKm(searchRadiusMeters)}. Prova ad aumentare il raggio con + o cercare un'altra città.",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
                         )
                     }
                 } else if (isMapFullScreen && locationState != null) {
@@ -457,26 +476,26 @@ fun NearbyStoresScreen(
 
                         item(key = "offers_disclaimer") {
                             Surface(
-                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                color = MaterialTheme.colorScheme.surfaceContainer,
                                 shape = RoundedCornerShape(14.dp)
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(12.dp),
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.LocalOffer,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "Prezzi e offerte vengono recuperati dai siti ufficiali dei negozi (dove disponibili) o stimati per insegna.",
+                                        text = "Prezzi e offerte vengono recuperati dai siti dei negozi (quando disponibili) o stimati per insegna.",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -523,6 +542,7 @@ private fun StoreMatchGroupCard(
             .fillMaxWidth()
             .testTag("store_group_${store.osmId}"),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         shape = RoundedCornerShape(22.dp)
     ) {
         Column(
@@ -586,7 +606,7 @@ private fun StoreMatchGroupCard(
                             Icon(
                                 imageVector = Icons.Filled.Language,
                                 contentDescription = "Apri sito e offerte negozio",
-                                tint = MaterialTheme.colorScheme.secondary
+                                tint = MaterialTheme.colorScheme.primary
                             )
                         }
                     }
@@ -615,7 +635,7 @@ private fun StoreMatchGroupCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "${group.matchedProducts.size} su ${group.totalRequestedItems} articoli diversi ($percent%)",
+                            text = "${group.matchedProducts.size} su ${group.totalRequestedItems} articoli ($percent%)",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -626,7 +646,7 @@ private fun StoreMatchGroupCard(
                                     shape = RoundedCornerShape(8.dp)
                                 ) {
                                     Text(
-                                        text = "1 solo viaggio",
+                                        text = "1 viaggio",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                                         fontWeight = FontWeight.Bold,
@@ -668,14 +688,14 @@ private fun StoreMatchGroupCard(
                         progress = { ratio },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(7.dp)
+                            .height(6.dp)
                             .clip(RoundedCornerShape(4.dp)),
                         color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surfaceVariant
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
                     )
                     if (group.missingItemNames.isNotEmpty()) {
                         Text(
-                            text = "Da prendere altrove: ${group.missingItemNames.joinToString(", ")}",
+                            text = "Mancanti: ${group.missingItemNames.joinToString(", ")}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2,
@@ -726,14 +746,14 @@ private fun StoreMatchGroupCard(
                             Spacer(modifier = Modifier.width(8.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Spesa stimata in questo negozio",
+                                    text = "Spesa stimata",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer
                                 )
                                 Text(
                                     text = group.estimatedCostNote
-                                        ?: "Stima indicativa basata su quantità e insegna",
+                                        ?: "Stima basata su quantità e insegna",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
                                     maxLines = 2,
@@ -825,7 +845,7 @@ private fun MatchedProductRow(product: StoreMatchedProduct) {
             }
             Text(
                 text = buildString {
-                    append("Reparto: ${product.department}")
+                    append(product.department)
                     if (!product.offerDetails.isNullOrBlank()) {
                         append(" • ${product.offerDetails}")
                     }
@@ -847,15 +867,14 @@ private fun InitialStoreDiscoveryPrompt(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 16.dp),
+            .padding(horizontal = 24.dp, vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Top
+        verticalArrangement = Arrangement.Center
     ) {
-        Spacer(modifier = Modifier.height(8.dp))
         Box(
             modifier = Modifier
-                .size(56.dp)
-                .clip(RoundedCornerShape(18.dp))
+                .size(64.dp)
+                .clip(RoundedCornerShape(20.dp))
                 .background(MaterialTheme.colorScheme.primaryContainer),
             contentAlignment = Alignment.Center
         ) {
@@ -863,26 +882,28 @@ private fun InitialStoreDiscoveryPrompt(
                 imageVector = Icons.Filled.Storefront,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.size(30.dp)
+                modifier = Modifier.size(34.dp)
             )
         }
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(14.dp))
         Text(
-            text = "Trova cosa puoi comprare vicino a te",
+            text = "Trova i negozi più comodi",
             style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onBackground
+            color = MaterialTheme.colorScheme.onBackground,
+            textAlign = TextAlign.Center
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = if (pendingItemsCount > 0) {
-                "Hai $pendingItemsCount articoli diversi da prendere: usa il GPS o cerca una città per vedere in quale negozio ne trovi di più in un solo viaggio."
+                "Hai $pendingItemsCount articoli nella lista: cerca la tua città o usa il GPS per vedere prezzi e disponibilità vicino a te."
             } else {
-                "Aggiungi qualche articolo alla lista, poi usa il GPS o cerca una città per ottimizzare i tuoi acquisti nei negozi vicini."
+                "Usa il GPS o scegli una città per scoprire i supermercati e negozi della tua zona."
             },
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
         )
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(16.dp))
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -890,6 +911,7 @@ private fun InitialStoreDiscoveryPrompt(
             listOf("Milano", "Roma", "Torino").forEach { city ->
                 OutlinedButton(
                     onClick = { onSearchDefaultCity(city) },
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.testTag("quick_city_${city.lowercase()}")
                 ) {
                     Icon(
@@ -914,7 +936,6 @@ private fun EfficientTripSummaryCard(
     val bestCount = bestStore.matchedProducts.size
     val missingLower = bestStore.missingItemNames.map { it.lowercase() }.toSet()
 
-    // Find a complementary second store that covers the most missing items
     val complementaryStore = if (missingLower.isNotEmpty()) {
         groups
             .filter { it.store.osmId != bestStore.store.osmId }
@@ -956,18 +977,18 @@ private fun EfficientTripSummaryCard(
             Spacer(modifier = Modifier.width(10.dp))
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Percorso spesa più efficiente",
+                    text = "Consiglio percorso",
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                     fontWeight = FontWeight.Bold
                 )
                 val summaryText = if (bestCount >= total) {
-                    "Un solo viaggio basta: da ${bestStore.store.name} trovi tutti i $total articoli diversi della lista."
+                    "Un solo viaggio basta: da ${bestStore.store.name} trovi tutti i $total articoli della lista."
                 } else if (complementaryStore != null && complementaryCoverCount > 0) {
                     val combinedTotal = (bestCount + complementaryCoverCount).coerceAtMost(total)
-                    "Da ${bestStore.store.name} prendi $bestCount su $total articoli diversi. Aggiungendo ${complementaryStore.store.name} arrivi a $combinedTotal su $total in sole 2 fermate."
+                    "Da ${bestStore.store.name} prendi $bestCount/$total articoli; con ${complementaryStore.store.name} arrivi a $combinedTotal/$total."
                 } else {
-                    "Da ${bestStore.store.name} prendi il maggior numero di articoli diversi: $bestCount su $total."
+                    "Da ${bestStore.store.name} trovi il maggior numero di articoli: $bestCount su $total."
                 }
                 Text(
                     text = summaryText,
@@ -1019,4 +1040,3 @@ internal fun openStoreWebsite(
         onShowFeedback("Impossibile aprire il sito web del negozio.")
     }
 }
-

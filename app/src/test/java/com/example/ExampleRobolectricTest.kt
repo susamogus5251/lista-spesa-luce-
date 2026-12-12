@@ -71,7 +71,7 @@ class ExampleRobolectricTest {
     fun `read string and version from context`() {
         val appName = context.getString(R.string.app_name)
         assertEquals("SpesaVicino", appName)
-        assertEquals("0.0.0.1", BuildConfig.VERSION_NAME)
+        assertEquals("0.0.0.2", BuildConfig.VERSION_NAME)
     }
 
     @Test

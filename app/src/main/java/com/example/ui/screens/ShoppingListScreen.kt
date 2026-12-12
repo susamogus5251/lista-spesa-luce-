@@ -2,8 +2,10 @@ package com.example.ui.screens
 
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -37,7 +39,6 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -45,9 +46,12 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -73,6 +77,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -140,72 +145,111 @@ fun ShoppingListScreen(
     val peersInFamily = discoveredPeers.count { it.familyId == activeFamily.id }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Family Sync Header & Quick Add Bar
+        // Clean, breathable header + instant Quick Add
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            tonalElevation = 1.dp,
-            shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
+            tonalElevation = 0.dp
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // Top Row: Family pill + Dove comprare CTA
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable(onClick = onSyncNow)
+                            .testTag("header_sync_button")
+                    ) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable(onClick = onSyncNow)
-                                .padding(vertical = 4.dp, horizontal = 2.dp)
-                                .testTag("header_sync_button")
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Sync,
-                                contentDescription = "Sincronizza P2P",
-                                tint = MaterialTheme.colorScheme.primary,
+                                contentDescription = "Sincronizza",
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            val peerLabel = if (peersInFamily > 0) {
-                                "$peersInFamily online P2P"
-                            } else {
-                                "P2P pronto"
-                            }
+                            val syncTag = if (peersInFamily > 0) "$peersInFamily online" else "Sync attivo"
                             Text(
-                                text = "${activeFamily.name} • $activeMemberCount familiari • $peerLabel",
+                                text = "${activeFamily.name} • $activeMemberCount • $syncTag",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Text(
-                            text = if (pendingItems.isEmpty()) "Tutto pronto in dispensa" else "${pendingItems.size} da prendere • ${checkedItems.size} nel carrello",
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
                     }
 
                     if (pendingItems.isNotEmpty()) {
-                        AssistChip(
+                        Spacer(modifier = Modifier.width(8.dp))
+                        FilledTonalButton(
                             onClick = onNavigateToStores,
-                            modifier = Modifier.testTag("find_stores_chip"),
-                            label = { Text("Dove comprare") },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Filled.Storefront,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier
+                                .height(36.dp)
+                                .testTag("find_stores_chip")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Storefront,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Dove comprare", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+
+                // Title + visual shopping progress
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        Text(
+                            text = when {
+                                allItems.isEmpty() -> "Lista della spesa"
+                                pendingItems.isEmpty() -> "Spesa completata!"
+                                pendingItems.size == 1 -> "1 prodotto da prendere"
+                                else -> "${pendingItems.size} prodotti da prendere"
+                            },
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (allItems.isNotEmpty()) {
+                            Text(
+                                text = "${checkedItems.size}/${allItems.size} presi",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                    if (allItems.isNotEmpty()) {
+                        val progress = (checkedItems.size.toFloat() / allItems.size.toFloat()).coerceIn(0f, 1f)
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(4.dp)),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
                         )
                     }
                 }
@@ -219,7 +263,13 @@ fun ShoppingListScreen(
                     OutlinedTextField(
                         value = quickName,
                         onValueChange = { quickName = it },
-                        placeholder = { Text("Aggiungi articolo veloce...") },
+                        placeholder = {
+                            Text(
+                                text = "Scrivi prodotto (o tocca + per dettagli)",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
                         singleLine = true,
                         modifier = Modifier
                             .weight(1f)
@@ -256,6 +306,7 @@ fun ShoppingListScreen(
                                 showAddSheet = true
                             }
                         },
+                        contentPadding = PaddingValues(horizontal = 16.dp),
                         modifier = Modifier
                             .height(54.dp)
                             .testTag("add_item_button"),
@@ -268,35 +319,38 @@ fun ShoppingListScreen(
                     }
                 }
 
-                // Category filter chips
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = selectedCategoryFilter == null,
-                        onClick = { onSelectCategoryFilter(null) },
-                        label = { Text("Tutti (${allItems.size})") }
-                    )
-                    GroceryCategory.entries.forEach { cat ->
-                        val count = allItems.count { it.category == cat.label }
-                        if (count > 0) {
-                            FilterChip(
-                                selected = selectedCategoryFilter == cat.label,
-                                onClick = {
-                                    onSelectCategoryFilter(
-                                        if (selectedCategoryFilter == cat.label) null else cat.label
-                                    )
-                                },
-                                label = { Text("${cat.label} ($count)") }
-                            )
+                // Category filter chips (only shown when list has items)
+                if (allItems.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = selectedCategoryFilter == null,
+                            onClick = { onSelectCategoryFilter(null) },
+                            label = { Text("Tutti (${allItems.size})") }
+                        )
+                        GroceryCategory.entries.forEach { cat ->
+                            val count = allItems.count { it.category == cat.label }
+                            if (count > 0) {
+                                FilterChip(
+                                    selected = selectedCategoryFilter == cat.label,
+                                    onClick = {
+                                        onSelectCategoryFilter(
+                                            if (selectedCategoryFilter == cat.label) null else cat.label
+                                        )
+                                    },
+                                    label = { Text("${cat.label} ($count)") }
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
         // Content area
         when (itemsUi) {
@@ -354,7 +408,7 @@ fun ShoppingListScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(top = 10.dp, bottom = 2.dp),
+                                        .padding(top = 12.dp, bottom = 2.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -425,7 +479,7 @@ private fun ShoppingItemCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val cardAlpha = if (item.checked) 0.68f else 1f
+    val cardAlpha = if (item.checked) 0.72f else 1f
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -433,17 +487,18 @@ private fun ShoppingItemCard(
             .testTag("shopping_item_${item.id}"),
         colors = CardDefaults.cardColors(
             containerColor = if (item.checked) {
-                MaterialTheme.colorScheme.surfaceVariant
+                MaterialTheme.colorScheme.surfaceContainer
             } else {
                 MaterialTheme.colorScheme.surfaceContainerLow
             }
         ),
+        border = if (!item.checked) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
         shape = RoundedCornerShape(18.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 10.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -460,7 +515,13 @@ private fun ShoppingItemCard(
                         .clip(CircleShape)
                         .background(
                             if (item.checked) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surfaceContainerHigh
+                        )
+                        .border(
+                            width = 2.dp,
+                            color = if (item.checked) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.outline,
+                            shape = CircleShape
                         ),
                     contentAlignment = Alignment.Center
                 ) {
@@ -469,13 +530,13 @@ private fun ShoppingItemCard(
                             imageVector = Icons.Filled.Check,
                             contentDescription = "Spuntato",
                             tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(6.dp))
 
             Column(modifier = Modifier.weight(1f)) {
                 Row(
@@ -498,6 +559,7 @@ private fun ShoppingItemCard(
                         Text(
                             text = "${item.quantity} ${item.unit}",
                             style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                         )
@@ -505,9 +567,9 @@ private fun ShoppingItemCard(
                 }
 
                 val attribution = if (item.checked && !item.checkedByName.isNullOrBlank()) {
-                    "Spuntato da ${item.checkedByName}"
+                    "Preso da ${item.checkedByName}"
                 } else {
-                    "Aggiunto da ${item.addedByName} • ${item.category}"
+                    "${item.category} • ${item.addedByName}"
                 }
                 Text(
                     text = attribution,
@@ -569,21 +631,22 @@ private fun EmptyShoppingState(
             painter = painterResource(id = R.drawable.img_empty_basket_art),
             contentDescription = "Lista della spesa vuota",
             modifier = Modifier
-                .size(160.dp)
+                .size(152.dp)
                 .clip(RoundedCornerShape(28.dp)),
             contentScale = ContentScale.Crop
         )
         Spacer(modifier = Modifier.height(16.dp))
         Text(
-            text = "Lista della spesa vuota",
+            text = "La tua lista è pronta",
             style = MaterialTheme.typography.headlineSmall,
             color = MaterialTheme.colorScheme.onBackground
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = "Aggiungi i prodotti da comprare: i dispositivi della famiglia connessi in P2P riceveranno aggiornamenti e notifiche in tempo reale.",
+            text = "Aggiungi prodotti qui sopra o parti da un classico: tutta la famiglia li vedrà subito.",
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
         )
         Spacer(modifier = Modifier.height(14.dp))
         Row(
@@ -602,9 +665,10 @@ private fun EmptyShoppingState(
                 )
             }
         }
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(14.dp))
         OutlinedButton(
             onClick = onOpenDetailsSheet,
+            shape = RoundedCornerShape(14.dp),
             modifier = Modifier.testTag("open_add_sheet_button")
         ) {
             Icon(imageVector = Icons.Filled.Add, contentDescription = null)
@@ -634,40 +698,53 @@ private fun FamilyOnboardingSection(
             .verticalScroll(rememberScrollState())
             .padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Icon(
-            imageVector = Icons.Filled.FamilyRestroom,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(52.dp)
-        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Box(
+            modifier = Modifier
+                .size(64.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Filled.FamilyRestroom,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(34.dp)
+            )
+        }
         Text(
-            text = "Configura la tua Famiglia",
+            text = "Crea o unisciti a una lista",
             style = MaterialTheme.typography.headlineSmall,
-            color = MaterialTheme.colorScheme.onBackground
+            color = MaterialTheme.colorScheme.onBackground,
+            textAlign = TextAlign.Center
         )
         Text(
-            text = "Crea una nuova lista familiare sul tuo dispositivo oppure incolla il link di invito ricevuto da un familiare.",
+            text = "Puoi avviare una nuova lista per la tua casa oppure entrare in una lista già esistente con un link di invito.",
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
         )
 
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-            shape = RoundedCornerShape(20.dp)
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            shape = RoundedCornerShape(22.dp)
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Nuova lista di famiglia", style = MaterialTheme.typography.titleMedium)
+                Text("1. Nuova lista familiare", style = MaterialTheme.typography.titleMedium)
                 OutlinedTextField(
                     value = familyName,
                     onValueChange = { familyName = it },
-                    label = { Text("Nome famiglia") },
+                    label = { Text("Nome della famiglia o casa") },
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("onboarding_family_name_input")
@@ -675,12 +752,13 @@ private fun FamilyOnboardingSection(
                 Button(
                     onClick = { onCreateFamily(familyName) },
                     enabled = !isBusy && familyName.isNotBlank(),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .height(50.dp)
                         .testTag("onboarding_create_family_button")
                 ) {
-                    Text("Crea lista famiglia")
+                    Text("Crea lista famiglia", style = MaterialTheme.typography.titleSmall)
                 }
             }
         }
@@ -688,11 +766,12 @@ private fun FamilyOnboardingSection(
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-            shape = RoundedCornerShape(20.dp)
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            shape = RoundedCornerShape(22.dp)
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
@@ -702,7 +781,7 @@ private fun FamilyOnboardingSection(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Unisciti tramite link di invito", style = MaterialTheme.typography.titleMedium)
+                    Text("2. Hai già un invito?", style = MaterialTheme.typography.titleMedium)
                 }
 
                 Text(
@@ -714,14 +793,14 @@ private fun FamilyOnboardingSection(
                 val familyPeers = discoveredPeers.filter { !it.familyName.isNullOrBlank() }
                 if (familyPeers.isNotEmpty()) {
                     Text(
-                        text = "Famiglie rilevate sullo stesso Wi-Fi:",
+                        text = "Famiglie rilevate vicine:",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
                     familyPeers.forEach { peer ->
                         val isSelected = selectedPeer?.endpointKey == peer.endpointKey
                         Surface(
-                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -760,6 +839,7 @@ private fun FamilyOnboardingSection(
                     label = { Text("Incolla link di invito o codice") },
                     placeholder = { Text("spesavicino://invite?... oppure A7K9P2") },
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
                     trailingIcon = {
                         IconButton(
                             onClick = {
@@ -793,12 +873,13 @@ private fun FamilyOnboardingSection(
                         }
                     },
                     enabled = !isBusy && parsed != null,
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .height(50.dp)
                         .testTag("onboarding_join_family_button")
                 ) {
-                    Text("Unisciti con link")
+                    Text("Unisciti alla lista")
                 }
             }
         }
@@ -838,6 +919,7 @@ fun ItemEditorSheet(
                 onValueChange = { name = it },
                 label = { Text("Nome prodotto") },
                 singleLine = true,
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("sheet_item_name_input")
@@ -901,6 +983,7 @@ fun ItemEditorSheet(
                 onValueChange = { note = it },
                 label = { Text("Marca o nota (opzionale)") },
                 singleLine = true,
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -921,6 +1004,7 @@ fun ItemEditorSheet(
                         }
                     },
                     enabled = name.isNotBlank(),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.testTag("sheet_save_item_button")
                 ) {
                     Text("Salva")

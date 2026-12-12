@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -58,6 +59,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +68,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.example.model.LocationState
 import com.example.model.StoreProductGroup
 import kotlinx.coroutines.Dispatchers
@@ -91,51 +94,61 @@ import kotlin.math.roundToInt
 import kotlin.math.sinh
 import kotlin.math.tan
 
-private object OsmTileCache {
-    private val cache = LruCache<String, ImageBitmap>(128)
+internal object OsmTileCache {
+    private val cache = LruCache<String, ImageBitmap>(256)
     private val failedTiles = ConcurrentHashMap<String, Long>()
     private val client = OkHttpClient.Builder()
         .dispatcher(
             Dispatcher().apply {
-                maxRequests = 24
+                maxRequests = 32
                 maxRequestsPerHost = 12
             }
         )
-        .connectTimeout(3, TimeUnit.SECONDS)
-        .readTimeout(4, TimeUnit.SECONDS)
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
         .build()
 
     fun getCached(z: Int, x: Int, y: Int): ImageBitmap? = cache.get("$z/$x/$y")
+
+    internal fun buildTileUrls(z: Int, x: Int, y: Int): List<String> {
+        val sub = arrayOf("a", "b", "c")[((x + y).let { if (it < 0) -it else it }) % 3]
+        return listOf(
+            "https://tile.openstreetmap.org/$z/$x/$y.png",
+            "https://$sub.tile.openstreetmap.fr/osmfr/$z/$x/$y.png",
+            "https://$sub.tile.openstreetmap.fr/hot/$z/$x/$y.png",
+            "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/$z/$y/$x"
+        )
+    }
 
     suspend fun fetchTile(z: Int, x: Int, y: Int): ImageBitmap? {
         val key = "$z/$x/$y"
         cache.get(key)?.let { return it }
         val lastFail = failedTiles[key]
-        if (lastFail != null && System.currentTimeMillis() - lastFail < 15_000L) {
+        if (lastFail != null && System.currentTimeMillis() - lastFail < 8_000L) {
             return null
         }
 
-        val sub = arrayOf("a", "b", "c")[((x + y).let { if (it < 0) -it else it }) % 3]
-        val urls = listOf(
-            "https://basemaps.cartocdn.com/rastertiles/voyager/$z/$x/$y.png",
-            "https://$sub.tile.openstreetmap.fr/hot/$z/$x/$y.png",
-            "https://$sub.tile.openstreetmap.org/$z/$x/$y.png"
-        )
+        val urls = buildTileUrls(z, x, y)
 
         return withContext(Dispatchers.IO) {
             for (url in urls) {
                 try {
                     val req = Request.Builder()
                         .url(url)
-                        .header("User-Agent", "SpesaVicinoAndroid/1.0 (family-grocery-finder)")
+                        .header(
+                            "User-Agent",
+                            "SpesaVicinoAndroid/1.0 (https://github.com/susamogus5251/lista-spesa-luce-)"
+                        )
+                        .header("Accept", "image/png,image/jpeg,image/*;q=0.8")
                         .get()
                         .build()
                     client.newCall(req).execute().use { resp ->
-                        if (resp.isSuccessful) {
+                        val contentType = resp.header("Content-Type").orEmpty()
+                        if (resp.isSuccessful && (contentType.isBlank() || contentType.startsWith("image/", ignoreCase = true))) {
                             val bytes = resp.body?.bytes()
-                            if (bytes != null) {
+                            if (bytes != null && bytes.size > 100) {
                                 val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                                if (bmp != null) {
+                                if (bmp != null && bmp.width >= 128 && bmp.height >= 128) {
                                     val img = bmp.asImageBitmap()
                                     cache.put(key, img)
                                     failedTiles.remove(key)
@@ -243,7 +256,7 @@ fun NearbyStoresMapView(
 
         val tileZ = zoom.roundToInt().coerceIn(6, 17)
         val numTiles = 1 shl tileZ
-        val screenTileSizePx = (worldSizePx / numTiles.toDouble()).toFloat()
+        val screenTileSizePx = worldSizePx / numTiles.toDouble()
 
         val startTileX = floor(originWorldX / screenTileSizePx).toInt()
         val endTileX = ceil((originWorldX + widthPx) / screenTileSizePx).toInt()
@@ -261,7 +274,7 @@ fun NearbyStoresMapView(
         }
 
         LaunchedEffect(visibleTileKeys) {
-            val missing = visibleTileKeys.take(24).filter { (z, x, y) ->
+            val missing = visibleTileKeys.take(48).filter { (z, x, y) ->
                 OsmTileCache.getCached(z, x, y) == null
             }
             if (missing.isNotEmpty()) {
@@ -370,22 +383,35 @@ fun NearbyStoresMapView(
                 )
             }
 
-            // Plot every store at its geographic coordinate with its brand logo
-            val pinHalfPx = with(density) { 24.dp.roundToPx() }
-            groups.forEach { group ->
+            // Plot every store at its exact geographic coordinate with its brand logo
+            val marginPx = with(density) { 64.dp.roundToPx() }
+            val orderedGroups = remember(groups, selectedGroup) {
+                groups.sortedBy { it.store.osmId == selectedGroup?.store?.osmId }
+            }
+            orderedGroups.forEach { group ->
                 val store = group.store
                 val sx = (lonToNormX(store.longitude) * worldSizePx - originWorldX).roundToInt()
                 val sy = (latToNormY(store.latitude) * worldSizePx - originWorldY).roundToInt()
-                if (sx in -pinHalfPx * 2..(widthPx.toInt() + pinHalfPx * 2) &&
-                    sy in -pinHalfPx * 2..(heightPx.toInt() + pinHalfPx * 2)
+                if (sx in -marginPx..(widthPx.toInt() + marginPx) &&
+                    sy in -marginPx..(heightPx.toInt() + marginPx)
                 ) {
                     val isSelected = selectedGroup?.store?.osmId == store.osmId
+                    val badgeRadiusPx = with(density) { (if (isSelected) 21.dp else 17.dp).roundToPx() }
                     StoreMapPin(
                         group = group,
                         isSelected = isSelected,
                         onClick = { selectedGroup = group },
                         modifier = Modifier
-                            .offset { IntOffset(sx - pinHalfPx, sy - pinHalfPx) }
+                            .zIndex(if (isSelected) 2f else 1f)
+                            .layout { measurable, constraints ->
+                                val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                                layout(placeable.width, placeable.height) {
+                                    placeable.placeRelative(
+                                        x = sx - placeable.width / 2,
+                                        y = sy - badgeRadiusPx
+                                    )
+                                }
+                            }
                             .testTag("map_pin_${store.osmId}")
                     )
                 }
@@ -539,14 +565,16 @@ private fun StoreMapPin(
             shadowElevation = 2.dp
         ) {
             Text(
-                text = store.name,
+                text = if (isSelected) store.name else store.brand.ifBlank { store.name },
                 style = MaterialTheme.typography.labelSmall,
                 fontSize = 10.sp,
                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                 color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                modifier = Modifier
+                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                    .widthIn(max = if (isSelected) 150.dp else 88.dp)
             )
         }
     }

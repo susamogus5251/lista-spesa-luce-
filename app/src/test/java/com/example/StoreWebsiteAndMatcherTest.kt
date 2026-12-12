@@ -11,6 +11,7 @@ import com.example.data.ScrapedWebsiteOffer
 import com.example.model.GroceryCategory
 import com.example.model.NearbyPlace
 import com.example.model.ShoppingItem
+import com.example.ui.components.OsmTileCache
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -222,5 +223,13 @@ class StoreWebsiteAndMatcherTest {
 
         val promos = repo.fetchLiveNearbyPromotions("Lungavilla", listOf(customStore), items)
         assertNotNull(promos)
+    }
+
+    @Test
+    fun osmTileCache_usesKeylessOsmProvidersWithoutCartoApiKeyWatermark() {
+        val urls = OsmTileCache.buildTileUrls(z = 12, x = 2150, y = 1465)
+        assertTrue(urls.isNotEmpty())
+        assertTrue(urls.none { "carto" in it.lowercase() })
+        assertTrue(urls.first().startsWith("https://tile.openstreetmap.org/12/2150/1465"))
     }
 }

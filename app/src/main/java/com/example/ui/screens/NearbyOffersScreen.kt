@@ -4,7 +4,9 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,6 +48,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -65,6 +68,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -108,11 +112,10 @@ fun NearbyOffersScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Header with Location, Radius stepper & Filters
+        // Compact Location, Radius & Filter Header
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            tonalElevation = 1.dp,
-            shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
+            tonalElevation = 0.dp
         ) {
             Column(
                 modifier = Modifier
@@ -127,14 +130,14 @@ fun NearbyOffersScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Offerte vicino a me",
+                            text = "Offerte vicino a te",
                             style = MaterialTheme.typography.headlineSmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = locationState?.let {
-                                "Volantini e promo in corso • ${it.label}"
-                            } ?: "Scegli una posizione per vedere le promozioni vicino a te",
+                                "${it.label} • ${StoreRadiusOptions.formatKm(searchRadiusMeters)}"
+                            } ?: "Scegli una zona per vedere i volantini e i prezzi",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -188,7 +191,7 @@ fun NearbyOffersScreen(
                         enabled = addressQuery.isNotBlank(),
                         contentPadding = PaddingValues(horizontal = 14.dp),
                         modifier = Modifier
-                            .height(54.dp)
+                            .height(52.dp)
                             .testTag("offers_search_button"),
                         shape = RoundedCornerShape(14.dp)
                     ) {
@@ -209,7 +212,7 @@ fun NearbyOffersScreen(
                         },
                         contentPadding = PaddingValues(horizontal = 14.dp),
                         modifier = Modifier
-                            .height(54.dp)
+                            .height(52.dp)
                             .testTag("offers_gps_button"),
                         shape = RoundedCornerShape(14.dp)
                     ) {
@@ -219,22 +222,22 @@ fun NearbyOffersScreen(
 
                 if (permissionDeniedNote) {
                     Text(
-                        text = "Permesso posizione negato: inserisci la città manualmente qui sopra.",
+                        text = "Permesso GPS non concesso: scrivi la città manualmente qui sopra.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.secondary
+                        color = MaterialTheme.colorScheme.tertiary
                     )
                 }
 
-                // Shared radius stepper (- / +)
+                // Slim radius stepper
                 Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -242,7 +245,7 @@ fun NearbyOffersScreen(
                             onClick = { onRadiusChange(StoreRadiusOptions.stepDown(searchRadiusMeters)) },
                             enabled = StoreRadiusOptions.canStepDown(searchRadiusMeters),
                             modifier = Modifier
-                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .sizeIn(minWidth = 48.dp, minHeight = 44.dp)
                                 .testTag("offers_radius_decrease")
                         ) {
                             Icon(Icons.Filled.Remove, contentDescription = "Riduci raggio")
@@ -257,7 +260,7 @@ fun NearbyOffersScreen(
                             onClick = { onRadiusChange(StoreRadiusOptions.stepUp(searchRadiusMeters)) },
                             enabled = StoreRadiusOptions.canStepUp(searchRadiusMeters),
                             modifier = Modifier
-                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .sizeIn(minWidth = 48.dp, minHeight = 44.dp)
                                 .testTag("offers_radius_increase")
                         ) {
                             Icon(Icons.Filled.Add, contentDescription = "Aumenta raggio")
@@ -265,16 +268,18 @@ fun NearbyOffersScreen(
                     }
                 }
 
-                // Offer filters
+                // Clean single-row horizontal filter chips
                 val allPromos = (promotionsUi as? UiState.Success)?.data.orEmpty()
                 val categories = remember(allPromos) {
                     allPromos.map { it.category }.distinct().sorted()
                 }
                 if (allPromos.isNotEmpty()) {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         FilterChip(
                             selected = !onlyListMatches && selectedCategory == null,
@@ -283,9 +288,7 @@ fun NearbyOffersScreen(
                                 selectedCategory = null
                             },
                             label = { Text("Tutte (${allPromos.size})") },
-                            modifier = Modifier
-                                .height(34.dp)
-                                .testTag("offers_filter_all")
+                            modifier = Modifier.testTag("offers_filter_all")
                         )
                         val listCount = allPromos.count { it.matchesShoppingList }
                         if (listCount > 0) {
@@ -300,9 +303,7 @@ fun NearbyOffersScreen(
                                     )
                                 },
                                 label = { Text("Nella lista ($listCount)") },
-                                modifier = Modifier
-                                    .height(34.dp)
-                                    .testTag("offers_filter_list")
+                                modifier = Modifier.testTag("offers_filter_list")
                             )
                         }
                         categories.take(5).forEach { cat ->
@@ -311,14 +312,14 @@ fun NearbyOffersScreen(
                                 onClick = {
                                     selectedCategory = if (selectedCategory == cat) null else cat
                                 },
-                                label = { Text(cat) },
-                                modifier = Modifier.height(34.dp)
+                                label = { Text(cat) }
                             )
                         }
                     }
                 }
             }
         }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
         // Body
         when (promotionsUi) {
@@ -333,9 +334,10 @@ fun NearbyOffersScreen(
                     CircularProgressIndicator()
                     Spacer(modifier = Modifier.height(14.dp))
                     Text(
-                        text = "Connessione ai siti dei negozi e ricerca promozioni in corso...",
+                        text = "Connessione ai siti dei negozi e ricerca offerte in corso...",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
                     )
                 }
             }
@@ -375,13 +377,14 @@ fun NearbyOffersScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 20.dp, vertical = 18.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                            .padding(horizontal = 24.dp, vertical = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(56.dp)
-                                .clip(RoundedCornerShape(18.dp))
+                                .size(64.dp)
+                                .clip(RoundedCornerShape(20.dp))
                                 .background(MaterialTheme.colorScheme.tertiaryContainer),
                             contentAlignment = Alignment.Center
                         ) {
@@ -389,22 +392,24 @@ fun NearbyOffersScreen(
                                 imageVector = Icons.Filled.LocalOffer,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                modifier = Modifier.size(30.dp)
+                                modifier = Modifier.size(32.dp)
                             )
                         }
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(14.dp))
                         Text(
                             text = "Scopri le offerte vicino a te",
                             style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onBackground
+                            color = MaterialTheme.colorScheme.onBackground,
+                            textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Attiva il GPS o cerca la tua città per vedere le promozioni in corso nei supermercati e negozi della tua zona.",
+                            text = "Attiva il GPS o cerca una città per leggere le offerte direttamente dai siti dei supermercati vicini.",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
                         )
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(16.dp))
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -415,6 +420,7 @@ fun NearbyOffersScreen(
                                         addressQuery = city
                                         onSearchAddress(city)
                                     },
+                                    shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier.testTag("offers_quick_city_${city.lowercase()}")
                                 ) {
                                     Icon(
@@ -443,9 +449,10 @@ fun NearbyOffersScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "Nessuna promozione trovata per i filtri attivi nel raggio di ${StoreRadiusOptions.formatKm(searchRadiusMeters)}. Prova ad aumentare il raggio con +.",
+                                text = "Nessuna promozione trovata con questi filtri entro ${StoreRadiusOptions.formatKm(searchRadiusMeters)}. Prova ad aumentare il raggio con +.",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
                             )
                         }
                     } else {
@@ -458,26 +465,26 @@ fun NearbyOffersScreen(
                         ) {
                             item(key = "offers_live_note") {
                                 Surface(
-                                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
                                     shape = RoundedCornerShape(14.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(12.dp),
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Icon(
                                             imageVector = Icons.Filled.LocalOffer,
                                             contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                            tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(18.dp)
                                         )
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(
-                                            text = "Offerte estratte dai siti ufficiali dei negozi e per insegna entro ${StoreRadiusOptions.formatKm(searchRadiusMeters)}.",
+                                            text = "Offerte dai siti ufficiali dei negozi e per insegna entro ${StoreRadiusOptions.formatKm(searchRadiusMeters)}.",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
@@ -529,16 +536,24 @@ private fun LivePromotionCard(
             .testTag("promo_card_${promo.id}"),
         colors = CardDefaults.cardColors(
             containerColor = if (promo.matchesShoppingList) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
             } else {
                 MaterialTheme.colorScheme.surfaceContainerLow
+            }
+        ),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (promo.matchesShoppingList) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
             }
         ),
         shape = RoundedCornerShape(20.dp)
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -568,14 +583,14 @@ private fun LivePromotionCard(
                     )
                 }
                 Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(
                         text = promo.promoBadge,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.ExtraBold,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
@@ -599,7 +614,7 @@ private fun LivePromotionCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(10.dp))
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
                         text = promo.promoPriceLabel,

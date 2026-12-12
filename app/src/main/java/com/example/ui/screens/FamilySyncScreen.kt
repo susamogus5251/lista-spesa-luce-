@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -20,7 +21,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -45,7 +45,6 @@ import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
@@ -188,302 +187,104 @@ fun FamilySyncScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Local profile card (Username + paired internal Profile ID)
-        item(key = "user_profile_card") {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                shape = RoundedCornerShape(20.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(46.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Person,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = currentProfile.username,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Profilo interno: ${currentProfile.profileId}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                        IconButton(
-                            onClick = { showEditUsernameDialog = true },
-                            modifier = Modifier.testTag("edit_username_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Edit,
-                                contentDescription = "Modifica nome utente"
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                cm?.setPrimaryClip(ClipData.newPlainText("ID Profilo", currentProfile.profileId))
-                                onShowFeedback("ID ${currentProfile.profileId} copiato!")
-                            },
-                            modifier = Modifier.testTag("copy_own_id_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.ContentCopy,
-                                contentDescription = "Copia ID profilo"
-                            )
-                        }
-                        IconButton(
-                            onClick = onSwitchProfile,
-                            modifier = Modifier.testTag("switch_profile_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.SwapHoriz,
-                                contentDescription = "Cambia profilo locale",
-                                tint = MaterialTheme.colorScheme.secondary
-                            )
-                        }
-                    }
-                }
+        // Screen Title
+        item(key = "family_screen_header") {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Famiglia & Sync",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "Gestisci membri, inviti e sincronizzazione tra dispositivi",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 
-        // Notifications status card
-        item(key = "notifications_card") {
+        // 1. User Profile Card
+        item(key = "user_profile_card") {
             Card(
-                colors = CardDefaults.cardColors(
-                    containerColor = if (notificationsGranted) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    }
-                ),
-                shape = RoundedCornerShape(20.dp)
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                shape = RoundedCornerShape(22.dp)
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
+                        .padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = if (notificationsGranted) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsOff,
-                        contentDescription = null,
-                        tint = if (notificationsGranted) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        }
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = currentProfile.username.take(1).uppercase(),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (notificationsGranted) "Notifiche in tempo reale attive" else "Attiva notifiche in tempo reale",
-                            style = MaterialTheme.typography.titleSmall
+                            text = currentProfile.username,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = if (notificationsGranted) {
-                                "Avviso immediato quando un familiare aggiunge o spunta un articolo."
-                            } else {
-                                "Consenti le notifiche per sapere subito quando la lista cambia."
-                            },
-                            style = MaterialTheme.typography.bodySmall
+                            text = "ID: ${currentProfile.profileId}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
-                    if (!notificationsGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        Button(
-                            onClick = { notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
-                            modifier = Modifier.testTag("enable_notifications_button")
-                        ) {
-                            Text("Attiva")
-                        }
-                    }
-                }
-            }
-        }
-
-        // Direct P2P & Low-Power Background Sync Card
-        item(key = "p2p_network_card") {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                shape = RoundedCornerShape(22.dp)
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
+                    IconButton(
+                        onClick = { showEditUsernameDialog = true },
+                        modifier = Modifier.testTag("edit_username_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.WifiTethering,
-                            contentDescription = null,
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = "Modifica nome utente"
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("ID Profilo", currentProfile.profileId))
+                            onShowFeedback("ID ${currentProfile.profileId} copiato!")
+                        },
+                        modifier = Modifier.testTag("copy_own_id_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ContentCopy,
+                            contentDescription = "Copia ID profilo"
+                        )
+                    }
+                    IconButton(
+                        onClick = onSwitchProfile,
+                        modifier = Modifier.testTag("switch_profile_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.SwapHoriz,
+                            contentDescription = "Cambia profilo locale",
                             tint = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Connessione diretta e Sync",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                text = p2pStatus.statusMessage,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    val lastSyncText = p2pStatus.lastSyncMillis?.let { millis ->
-                        val fmt = SimpleDateFormat("HH:mm:ss", Locale.ITALIAN).format(Date(millis))
-                        "Ultimo sync: $fmt • Dispositivi vicini: ${discoveredPeers.size}"
-                    } ?: "Dispositivi vicini sul Wi-Fi: ${discoveredPeers.size}"
-
-                    Text(
-                        text = lastSyncText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Button(
-                            onClick = onSyncNow,
-                            enabled = activeFamily != null,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("p2p_sync_now_button")
-                        ) {
-                            Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Sincronizza")
-                        }
-                        OutlinedButton(
-                            onClick = { showJoinDialog = true },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("open_join_from_p2p_button")
-                        ) {
-                            Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Usa link")
-                        }
-                    }
-
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
-
-                    // Battery & Data Efficiency Controls
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.BatterySaver,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column {
-                                Text(
-                                    text = "Sync in background smart",
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                                Text(
-                                    text = if (backgroundSyncConfig.enabled) {
-                                        "Invia solo le modifiche compresse e sospende la scansione quando chiudi l'app."
-                                    } else {
-                                        "Sincronizza solo mentre l'app è aperta."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Switch(
-                            checked = backgroundSyncConfig.enabled,
-                            onCheckedChange = onToggleBackgroundSync,
-                            modifier = Modifier.testTag("background_sync_switch")
-                        )
-                    }
-
-                    if (backgroundSyncConfig.enabled) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            FilterChip(
-                                selected = backgroundSyncConfig.wifiOnly,
-                                onClick = { onToggleWifiOnlySync(!backgroundSyncConfig.wifiOnly) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Filled.Wifi,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                label = { Text("Solo Wi-Fi (0 dati mobili)") },
-                                modifier = Modifier.testTag("wifi_only_sync_chip")
-                            )
-                        }
-                    }
-
-                    val bgSyncInfo = buildString {
-                        backgroundSyncConfig.lastBackgroundSyncMillis?.let { bgMillis ->
-                            val fmt = SimpleDateFormat("HH:mm", Locale.ITALIAN).format(Date(bgMillis))
-                            append("Ultimo sync background: $fmt")
-                        }
-                        if (p2pStatus.skippedNoChangeSyncs > 0 || p2pStatus.estimatedBytesSaved > 0L) {
-                            if (isNotEmpty()) append(" • ")
-                            append("Risparmiati ${formatBytesCompact(p2pStatus.estimatedBytesSaved)}")
-                        }
-                    }
-                    if (bgSyncInfo.isNotEmpty()) {
-                        Text(
-                            text = bgSyncInfo,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.testTag("sync_efficiency_stats_text")
                         )
                     }
                 }
             }
         }
 
-        // Family management & invite link
+        // 2. Family Management & Invite Link (high priority for ease of use)
         item(key = "family_controls") {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 shape = RoundedCornerShape(22.dp)
             ) {
                 Column(
@@ -564,8 +365,8 @@ fun FamilySyncScreen(
                         )
 
                         Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(14.dp)
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            shape = RoundedCornerShape(16.dp)
                         ) {
                             Column(
                                 modifier = Modifier
@@ -580,7 +381,7 @@ fun FamilySyncScreen(
                                 ) {
                                     Column {
                                         Text(
-                                            text = "Link di invito diretto",
+                                            text = "Invita un familiare (anche da lontano)",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -636,6 +437,7 @@ fun FamilySyncScreen(
                                             )
                                             onShowFeedback("Link di invito copiato!")
                                         },
+                                        shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier
                                             .weight(1f)
                                             .testTag("copy_invite_link_button")
@@ -659,13 +461,14 @@ fun FamilySyncScreen(
                                                 onShowFeedback("Link di invito copiato negli appunti!")
                                             }
                                         },
+                                        shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier
                                             .weight(1f)
                                             .testTag("share_invite_button")
                                     ) {
                                         Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Condividi link")
+                                        Text("Condividi")
                                     }
                                 }
                             }
@@ -678,6 +481,7 @@ fun FamilySyncScreen(
                     ) {
                         OutlinedButton(
                             onClick = { showCreateDialog = true },
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("open_create_family_dialog")
@@ -688,6 +492,7 @@ fun FamilySyncScreen(
                         }
                         Button(
                             onClick = { showJoinDialog = true },
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("open_join_family_dialog")
@@ -701,11 +506,225 @@ fun FamilySyncScreen(
             }
         }
 
-        // Members management list
+        // 3. Notifications card
+        item(key = "notifications_card") {
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = if (notificationsGranted) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                    } else {
+                        MaterialTheme.colorScheme.tertiaryContainer
+                    }
+                ),
+                shape = RoundedCornerShape(20.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (notificationsGranted) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsOff,
+                        contentDescription = null,
+                        tint = if (notificationsGranted) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onTertiaryContainer
+                        }
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (notificationsGranted) "Notifiche in tempo reale attive" else "Attiva le notifiche",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            text = if (notificationsGranted) {
+                                "Ricevi avvisi quando qualcuno aggiunge o spunta un prodotto."
+                            } else {
+                                "Abilita le notifiche per sapere subito cosa cambia nella lista."
+                            },
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    if (!notificationsGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        Button(
+                            onClick = { notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                            modifier = Modifier.testTag("enable_notifications_button")
+                        ) {
+                            Text("Attiva")
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Sync & Network Card
+        item(key = "p2p_network_card") {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                shape = RoundedCornerShape(22.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.WifiTethering,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Sincronizzazione",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = p2pStatus.statusMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    val lastSyncText = p2pStatus.lastSyncMillis?.let { millis ->
+                        val fmt = SimpleDateFormat("HH:mm:ss", Locale.ITALIAN).format(Date(millis))
+                        "Ultimo agg.: $fmt • Dispositivi locali: ${discoveredPeers.size}"
+                    } ?: "Dispositivi locali vicini: ${discoveredPeers.size}"
+
+                    Text(
+                        text = lastSyncText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = onSyncNow,
+                            enabled = activeFamily != null,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("p2p_sync_now_button")
+                        ) {
+                            Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Sincronizza")
+                        }
+                        OutlinedButton(
+                            onClick = { showJoinDialog = true },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("open_join_from_p2p_button")
+                        ) {
+                            Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Usa link")
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.BatterySaver,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = "Sync in background smart",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = if (backgroundSyncConfig.enabled) {
+                                        "Aggiornamenti leggeri in background."
+                                    } else {
+                                        "Sincronizza solo mentre l'app è aperta."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = backgroundSyncConfig.enabled,
+                            onCheckedChange = onToggleBackgroundSync,
+                            modifier = Modifier.testTag("background_sync_switch")
+                        )
+                    }
+
+                    if (backgroundSyncConfig.enabled) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FilterChip(
+                                selected = backgroundSyncConfig.wifiOnly,
+                                onClick = { onToggleWifiOnlySync(!backgroundSyncConfig.wifiOnly) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Wifi,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = { Text("Solo Wi-Fi (0 dati mobili)") },
+                                modifier = Modifier.testTag("wifi_only_sync_chip")
+                            )
+                        }
+                    }
+
+                    val bgSyncInfo = buildString {
+                        backgroundSyncConfig.lastBackgroundSyncMillis?.let { bgMillis ->
+                            val fmt = SimpleDateFormat("HH:mm", Locale.ITALIAN).format(Date(bgMillis))
+                            append("Ultimo sync background: $fmt")
+                        }
+                        if (p2pStatus.skippedNoChangeSyncs > 0 || p2pStatus.estimatedBytesSaved > 0L) {
+                            if (isNotEmpty()) append(" • ")
+                            append("Risparmiati ${formatBytesCompact(p2pStatus.estimatedBytesSaved)}")
+                        }
+                    }
+                    if (bgSyncInfo.isNotEmpty()) {
+                        Text(
+                            text = bgSyncInfo,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("sync_efficiency_stats_text")
+                        )
+                    }
+                }
+            }
+        }
+
+        // 5. Members list
         if (members.isNotEmpty()) {
             item(key = "members_title") {
                 Text(
-                    text = "Gestione membri (${members.size})",
+                    text = "Membri (${members.size})",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onBackground
                 )
@@ -717,6 +736,7 @@ fun FamilySyncScreen(
 
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     shape = RoundedCornerShape(16.dp)
                 ) {
                     Row(
@@ -747,7 +767,7 @@ fun FamilySyncScreen(
                                     fontWeight = FontWeight.Medium
                                 )
                                 Text(
-                                    text = "${member.profileId} • ${if (isPeerOnline) "Online Wi-Fi" else "Offline"}",
+                                    text = "${member.profileId} • ${if (isPeerOnline) "Online" else "Offline"}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -759,7 +779,7 @@ fun FamilySyncScreen(
                                 color = if (member.role == FamilyRoles.OWNER) {
                                     MaterialTheme.colorScheme.primaryContainer
                                 } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
+                                    MaterialTheme.colorScheme.surfaceContainer
                                 },
                                 shape = RoundedCornerShape(8.dp)
                             ) {
@@ -798,10 +818,10 @@ fun FamilySyncScreen(
             }
         }
 
-        // Live activity feed
+        // 6. Live activity feed
         item(key = "activity_title") {
             Text(
-                text = "Attività in tempo reale",
+                text = "Attività recente",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.padding(top = 4.dp)
@@ -811,7 +831,7 @@ fun FamilySyncScreen(
         if (activities.isEmpty()) {
             item(key = "activity_empty") {
                 Text(
-                    text = "Le aggiunte e le spunte dei familiari appariranno qui in tempo reale.",
+                    text = "Le aggiunte e le spunte dei familiari appariranno qui.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -840,7 +860,7 @@ fun FamilySyncScreen(
         var newUsername by remember(currentProfile.username) { mutableStateOf(currentProfile.username) }
         AlertDialog(
             onDismissRequest = { showEditUsernameDialog = false },
-            title = { Text("Modifica nome utente") },
+            title = { Text("Modifica nome") },
             text = {
                 OutlinedTextField(
                     value = newUsername,
@@ -961,7 +981,7 @@ fun FamilySyncScreen(
                                 color = if (isSelected) {
                                     MaterialTheme.colorScheme.primaryContainer
                                 } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
+                                    MaterialTheme.colorScheme.surfaceContainer
                                 },
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier
@@ -1033,7 +1053,7 @@ fun FamilySyncScreen(
             onDismissRequest = { showLeaveConfirmDialog = false },
             title = { Text("Lasciare \"${activeFamily.name}\"?") },
             text = {
-                Text("Non riceverai più gli aggiornamenti e le notifiche P2P di questa lista.")
+                Text("Non riceverai più gli aggiornamenti e le notifiche di questa lista.")
             },
             confirmButton = {
                 Button(
@@ -1103,6 +1123,7 @@ private fun ActivityEventRow(event: FamilyActivity) {
 
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         shape = RoundedCornerShape(14.dp)
     ) {
         Row(
