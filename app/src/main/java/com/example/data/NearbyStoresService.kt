@@ -12,9 +12,12 @@ import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -272,12 +275,12 @@ class NearbyStoresService(private val context: Context) {
         )
 
         var lastError: Exception? = null
-        val places = kotlinx.coroutines.coroutineScope {
-            val photonDeferred = kotlinx.coroutines.async {
+        val places = coroutineScope {
+            val photonDeferred = async {
                 runCatching { findNearbyStoresViaPhoton(latitude, longitude, safeRadius) }.getOrDefault(emptyList())
             }
             val overpassDeferred = endpoints.map { endpoint ->
-                kotlinx.coroutines.async {
+                async {
                     try {
                         val formBody = FormBody.Builder()
                             .add("data", overpassQuery)
@@ -311,7 +314,7 @@ class NearbyStoresService(private val context: Context) {
             }
 
             // Give Overpass mirrors up to 3.5s for richer store tags; otherwise take fast Photon results immediately
-            val fastOverpass = kotlinx.coroutines.withTimeoutOrNull(3_500L) {
+            val fastOverpass = withTimeoutOrNull(3_500L) {
                 var best: List<NearbyPlace> = emptyList()
                 for (d in overpassDeferred) {
                     val res = runCatching { d.await() }.getOrDefault(emptyList())
@@ -497,11 +500,11 @@ class NearbyStoresService(private val context: Context) {
         userLat: Double,
         userLon: Double,
         radiusMeters: Int
-    ): List<NearbyPlace> = kotlinx.coroutines.coroutineScope {
+    ): List<NearbyPlace> = coroutineScope {
         val queries = listOf("supermarket", "alimentari", "bakery")
         val seenKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
         val perQueryLists = queries.map { q ->
-            kotlinx.coroutines.async(Dispatchers.IO) {
+            async(Dispatchers.IO) {
                 runCatching {
                     val encoded = URLEncoder.encode(q, "UTF-8")
                     val url = "https://photon.komoot.io/api/?q=$encoded&lat=$userLat&lon=$userLon&limit=25&lang=it"
