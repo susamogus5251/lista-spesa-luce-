@@ -232,4 +232,31 @@ class StoreWebsiteAndMatcherTest {
         assertTrue(urls.none { "carto" in it.lowercase() })
         assertTrue(urls.first().startsWith("https://tile.openstreetmap.org/12/2150/1465"))
     }
+
+    @Test
+    fun matchItemsToNearbyStores_returnsAllDiscoveredStoresBeyond15() = runBlocking {
+        val stores = (1..25).map { idx ->
+            storeSample(
+                osmId = "node_local_$idx",
+                name = "Negozio Vicino $idx",
+                brand = "Bottega $idx",
+                shopType = "supermarket",
+                websiteUrl = null
+            ).copy(distanceMeters = idx * 300)
+        }
+        val items = listOf(
+            ShoppingItem(
+                id = "i1",
+                familyId = "f1",
+                name = "Pane",
+                quantity = 1,
+                unit = "kg",
+                category = GroceryCategory.PANETTERIA.label,
+                addedByProfileId = "p1",
+                addedByName = "Luca"
+            )
+        )
+        val matched = StoreOffersMatcherRepository().matchItemsToNearbyStores(stores, items)
+        assertEquals(25, matched.size)
+    }
 }

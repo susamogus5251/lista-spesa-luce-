@@ -20,8 +20,8 @@ import java.util.concurrent.TimeUnit
 
 private const val TAG = "StoreWebsiteScraper"
 private const val SCRAPE_CACHE_TTL_MS = 15 * 60 * 1000L
-private const val MAX_DOMAINS_PER_SEARCH = 8
-private const val TOTAL_SCRAPE_BUDGET_MS = 5_500L
+private const val MAX_DOMAINS_PER_SEARCH = 18
+private const val TOTAL_SCRAPE_BUDGET_MS = 6_500L
 
 data class ScrapedWebsiteOffer(
     val productTitle: String,
@@ -97,7 +97,7 @@ object StoreWebsiteResolver {
         ),
         ChainSiteConfig(
             key = "bennet",
-            offersUrls = listOf("https://www.bennet.com/promozioni", "https://www.bennet.com/"),
+            offersUrls = listOf("https://www.bennet.com/promozioni", "https://www.bennet.com/volantino", "https://www.bennet.com/"),
             homeUrl = "https://www.bennet.com/"
         ),
         ChainSiteConfig(
@@ -107,7 +107,7 @@ object StoreWebsiteResolver {
         ),
         ChainSiteConfig(
             key = "iper",
-            offersUrls = listOf("https://www.iper.it/offerte/", "https://www.iper.it/"),
+            offersUrls = listOf("https://www.iper.it/offerte-volantino/", "https://www.iper.it/offerte/", "https://www.iper.it/"),
             homeUrl = "https://www.iper.it/"
         ),
         ChainSiteConfig(
@@ -174,6 +174,46 @@ object StoreWebsiteResolver {
             key = "gulliver",
             offersUrls = listOf("https://www.supergulliver.it/volantino/", "https://www.supergulliver.it/"),
             homeUrl = "https://www.supergulliver.it/"
+        ),
+        ChainSiteConfig(
+            key = "galassia",
+            offersUrls = listOf("https://www.supermercatigalassia.it/offerte/", "https://www.supermercatigalassia.it/"),
+            homeUrl = "https://www.supermercatigalassia.it/"
+        ),
+        ChainSiteConfig(
+            key = "oasi",
+            offersUrls = listOf("https://www.oasitigre.it/offerte/", "https://www.oasitigre.it/"),
+            homeUrl = "https://www.oasitigre.it/"
+        ),
+        ChainSiteConfig(
+            key = "dpiu",
+            offersUrls = listOf("https://www.d-piu.com/offerte/", "https://www.d-piu.com/"),
+            homeUrl = "https://www.d-piu.com/"
+        ),
+        ChainSiteConfig(
+            key = "ins",
+            offersUrls = listOf("https://www.insmercato.it/offerte/", "https://www.insmercato.it/"),
+            homeUrl = "https://www.insmercato.it/"
+        ),
+        ChainSiteConfig(
+            key = "ekom",
+            offersUrls = listOf("https://www.ekom.it/offerte/", "https://www.ekom.it/"),
+            homeUrl = "https://www.ekom.it/"
+        ),
+        ChainSiteConfig(
+            key = "basko",
+            offersUrls = listOf("https://www.basko.it/offerte/", "https://www.basko.it/"),
+            homeUrl = "https://www.basko.it/"
+        ),
+        ChainSiteConfig(
+            key = "risparmiocasa",
+            offersUrls = listOf("https://www.risparmiocasa.com/volantino/", "https://www.risparmiocasa.com/"),
+            homeUrl = "https://www.risparmiocasa.com/"
+        ),
+        ChainSiteConfig(
+            key = "acquaesapone",
+            offersUrls = listOf("https://www.acquaesapone.it/offerte/", "https://www.acquaesapone.it/"),
+            homeUrl = "https://www.acquaesapone.it/"
         )
     )
 
@@ -220,6 +260,16 @@ object StoreWebsiteResolver {
             "naturasi" in haystack || "natura sì" in haystack -> chainConfigs.first { it.key == "naturasi" }
             "tigot" in haystack -> chainConfigs.first { it.key == "tigota" }
             "gulliver" in haystack -> chainConfigs.first { it.key == "gulliver" }
+            "galassia" in haystack -> chainConfigs.first { it.key == "galassia" }
+            "oasi" in haystack || "tigre" in haystack -> chainConfigs.first { it.key == "oasi" }
+            "dpiù" in haystack || "dpiu" in haystack || "d-più" in haystack || "d più" in haystack ->
+                chainConfigs.first { it.key == "dpiu" }
+            "in's" in haystack || "ins mercato" in haystack -> chainConfigs.first { it.key == "ins" }
+            "ekom" in haystack -> chainConfigs.first { it.key == "ekom" }
+            "basko" in haystack -> chainConfigs.first { it.key == "basko" }
+            "risparmio casa" in haystack -> chainConfigs.first { it.key == "risparmiocasa" }
+            "acqua & sapone" in haystack || "acqua e sapone" in haystack ->
+                chainConfigs.first { it.key == "acquaesapone" }
             else -> null
         }
     }
@@ -394,6 +444,32 @@ class StoreWebsiteScraper {
         jsonLdRegex.findAll(rawHtml).forEach { match ->
             val jsonText = match.groupValues[1].trim()
             extractOffersFromJsonLd(jsonText, sourceUrl, offers, seenTitles)
+        }
+
+        // 1b. Parse embedded inline JSON product/price pairs in Next.js/SPA payloads
+        val embeddedProductRegex = Regex(
+            """"(?:name|title|productName)"\s*:\s*"([^"]{4,75})"[^\{\}]{0,220}"(?:price|promoPrice|discountedPrice)"\s*:\s*"?(\d{1,3}[.,]\d{2})"?""",
+            RegexOption.IGNORE_CASE
+        )
+        embeddedProductRegex.findAll(rawHtml).forEach { match ->
+            if (offers.size >= 20) return@forEach
+            val rawName = cleanHtmlText(match.groupValues[1])
+            val priceVal = match.groupValues[2].replace(",", ".").toDoubleOrNull()
+            if (rawName.length >= 4 && !isJunkUiText(rawName) &&
+                priceVal != null && priceVal in 0.15..250.0 &&
+                seenTitles.add(rawName.lowercase(Locale.ROOT))
+            ) {
+                offers.add(
+                    ScrapedWebsiteOffer(
+                        productTitle = rawName.take(75),
+                        priceEuro = priceVal,
+                        priceLabel = String.format(Locale.ITALIAN, "€%.2f", priceVal),
+                        regularPriceLabel = null,
+                        promoBadge = "Sito",
+                        sourceUrl = sourceUrl
+                    )
+                )
+            }
         }
 
         // 2. Extract page title & meta description

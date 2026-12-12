@@ -124,4 +124,96 @@ class NearbyStoresParserTest {
         assertEquals("Conad City", places.first().name)
         assertEquals("Via Garibaldi, Lungavilla", places.first().address)
     }
+
+    @Test
+    fun buildOverpassQuery_includesRelationsMallsHypermarketsAndAroundFilter() {
+        val query = service().buildOverpassQuery(45.085, 9.074, 40_000, includeSmallShops = true)
+        assertTrue(query.contains("nwr[\"shop\""))
+        assertTrue(query.contains("hypermarket"))
+        assertTrue(query.contains("mall"))
+        assertTrue(query.contains("\"landuse\"=\"retail\""))
+        assertTrue(query.contains("(around:40000,45.08500,9.07400)"))
+    }
+
+    @Test
+    fun parseOverpassJson_findsMallsHypermarketsAndKeepsStoresAtSameDistanceOppositeDirections() {
+        val json = """
+            {
+              "elements": [
+                {
+                  "type": "relation",
+                  "id": 9001,
+                  "center": { "lat": 45.012, "lon": 9.104 },
+                  "tags": {
+                    "shop": "supermarket",
+                    "name": "Iper Montebello",
+                    "brand": "Iper La grande i"
+                  }
+                },
+                {
+                  "type": "way",
+                  "id": 9002,
+                  "center": { "lat": 44.992, "lon": 9.035 },
+                  "tags": {
+                    "landuse": "retail",
+                    "name": "Centro Commerciale Voghera Est"
+                  }
+                },
+                {
+                  "type": "node",
+                  "id": 9003,
+                  "lat": 45.085,
+                  "lon": 9.134,
+                  "tags": {
+                    "shop": "supermarket",
+                    "name": "Lidl"
+                  }
+                },
+                {
+                  "type": "node",
+                  "id": 9004,
+                  "lat": 45.085,
+                  "lon": 9.014,
+                  "tags": {
+                    "shop": "supermarket",
+                    "name": "Lidl"
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val places = service().parseOverpassResponseBody(json, 45.085, 9.074)
+        assertEquals(4, places.size)
+        assertTrue(places.any { it.name == "Iper Montebello" && it.shopTypeLabel == "Ipermercato" })
+        assertTrue(places.any { it.name == "Centro Commerciale Voghera Est" && it.shopTypeLabel == "Centro Commerciale" })
+        assertEquals(2, places.count { it.name == "Lidl" })
+    }
+
+    @Test
+    fun parsePhotonStoresJson_acceptsShoppingCentersTaggedAsLanduseRetail() {
+        val photonJson = """
+            {
+              "features": [
+                {
+                  "geometry": { "coordinates": [9.035, 44.992] },
+                  "properties": {
+                    "osm_type": "W",
+                    "osm_id": 778,
+                    "osm_key": "landuse",
+                    "osm_value": "retail",
+                    "name": "Centro Commerciale Voghera Est",
+                    "city": "Voghera"
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val places = service().parsePhotonStoresJson(photonJson, 45.085, 9.074, 20_000)
+        assertEquals(1, places.size)
+        assertEquals("Centro Commerciale Voghera Est", places.first().name)
+        assertEquals("mall", places.first().shopType)
+        assertEquals("Centro Commerciale", places.first().shopTypeLabel)
+    }
 }

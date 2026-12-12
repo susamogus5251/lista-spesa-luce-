@@ -768,7 +768,7 @@ class FamilyShoppingViewModel(
             launchLivePromotionsFetch(loc.label, stores, pendingItems)
 
             if (pendingItems.isEmpty()) {
-                val emptyMatches = stores.take(10).map { store ->
+                val emptyMatches = stores.map { store ->
                     StoreProductGroup(
                         store = store,
                         matchedProducts = emptyList(),

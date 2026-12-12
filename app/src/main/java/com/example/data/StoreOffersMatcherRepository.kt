@@ -192,7 +192,7 @@ class StoreOffersMatcherRepository(
     ): List<StoreProductGroup> {
         if (stores.isEmpty() || pendingItems.isEmpty()) return emptyList()
 
-        val candidateStores = stores.take(15)
+        val candidateStores = stores.take(100)
         val cacheKey = buildString {
             append(candidateStores.joinToString(",") { it.osmId })
             append("|")
@@ -211,14 +211,23 @@ class StoreOffersMatcherRepository(
         }.getOrDefault(emptyMap())
 
         val groups = if (isFirebaseReady()) {
-            try {
-                matchItemsViaFirebaseAi(candidateStores, pendingItems, scrapedByDomain)
+            val aiPriorityStores = candidateStores.take(15)
+            val aiGroups = try {
+                matchItemsViaFirebaseAi(aiPriorityStores, pendingItems, scrapedByDomain)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Firebase AI matching unavailable (${e.message}); using website-backed matcher", e)
-                buildWebsiteBackedStoreGroups(candidateStores, pendingItems, scrapedByDomain)
+                buildWebsiteBackedStoreGroups(aiPriorityStores, pendingItems, scrapedByDomain)
             }
+            val aiMatchedIds = aiGroups.map { it.store.osmId }.toSet()
+            val remainingStores = candidateStores.filter { it.osmId !in aiMatchedIds }
+            val remainingGroups = if (remainingStores.isNotEmpty()) {
+                buildWebsiteBackedStoreGroups(remainingStores, pendingItems, scrapedByDomain)
+            } else {
+                emptyList()
+            }
+            aiGroups + remainingGroups
         } else {
             Log.i(TAG, "Default FirebaseApp not initialized; using website-backed store matcher")
             buildWebsiteBackedStoreGroups(candidateStores, pendingItems, scrapedByDomain)
@@ -563,7 +572,7 @@ class StoreOffersMatcherRepository(
     ): List<LiveStorePromotion> {
         if (stores.isEmpty()) return emptyList()
 
-        val candidateStores = stores.take(12)
+        val candidateStores = stores.take(24)
         val todayTag = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         val cacheKey = buildString {
             append(todayTag)
@@ -862,15 +871,15 @@ class StoreOffersMatcherRepository(
         val cat = GroceryCategory.fromRaw(item.category)
         val nameLower = item.name.lowercase(Locale.ROOT)
         return when (type) {
-            "supermarket", "department_store", "wholesale" -> true
+            "supermarket", "hypermarket", "mall", "department_store", "wholesale", "discount", "general", "variety_store", "marketplace" -> true
             "convenience", "organic" -> cat != GroceryCategory.CASA_IGIENE || "sapone" in nameLower || "carta" in nameLower
             "bakery" -> cat == GroceryCategory.PANETTERIA ||
                 listOf("pane", "farina", "focaccia", "pizza", "brioche", "biscott", "grissin", "lievito")
                     .any { it in nameLower }
-            "greengrocer" -> cat == GroceryCategory.ORTOFRUTTA ||
+            "greengrocer", "farm" -> cat == GroceryCategory.ORTOFRUTTA ||
                 listOf("mel", "per", "banan", "pomodor", "insalat", "patat", "cipoll", "carot", "zucchin", "aranc", "limon", "frutt", "verdur")
                     .any { it in nameLower }
-            "butcher" -> cat == GroceryCategory.CARNE_PESCE ||
+            "butcher", "deli" -> cat == GroceryCategory.CARNE_PESCE ||
                 listOf("pollo", "manzo", "maiale", "carne", "prosciutto", "salame", "bresaola", "tacchino", "salsicc")
                     .any { it in nameLower }
             "seafood" -> listOf("pesce", "salmone", "tonno", "merluzzo", "gamber", "cozze", "vongole", "orata", "branzino")
@@ -881,13 +890,17 @@ class StoreOffersMatcherRepository(
             "chemist" -> cat == GroceryCategory.CASA_IGIENE ||
                 listOf("detersiv", "sapone", "shampoo", "carta", "dentifric", "spugna", "candeggina", "ammorbidente")
                     .any { it in nameLower }
+            "beverages" -> cat == GroceryCategory.BEVANDE ||
+                listOf("acqua", "vino", "birra", "succo", "bibit", "spremuta", "caffè", "thè")
+                    .any { it in nameLower }
             else -> true
         }
     }
 
     private fun estimateItemPriceEuro(item: ShoppingItem, store: NearbyPlace): Double {
         val brandLower = "${store.brand} ${store.name}".lowercase(Locale.ROOT)
-        val isDiscount = listOf("lidl", "eurospin", "aldi", "md", "penny", "todis").any { it in brandLower }
+        val isDiscount = listOf("lidl", "eurospin", "aldi", "md", "penny", "todis", "dpi", "in's", "ins mercato", "ekom")
+            .any { it in brandLower }
         val baseUnitPrice = when (GroceryCategory.fromRaw(item.category)) {
             GroceryCategory.CARNE_PESCE -> 5.40
             GroceryCategory.CASA_IGIENE -> 3.30

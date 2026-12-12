@@ -6,7 +6,12 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculateCentroidSize
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -58,10 +63,15 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -213,10 +223,10 @@ fun NearbyStoresMapView(
     var cameraLon by remember(centerLocation.latitude, centerLocation.longitude) {
         mutableStateOf(centerLocation.longitude)
     }
-    var zoom by remember(centerLocation.latitude, centerLocation.longitude, searchRadiusMeters) {
+    var zoom by remember(searchRadiusMeters) {
         mutableFloatStateOf(13f)
     }
-    var hasUserAdjustedCamera by remember(centerLocation.latitude, centerLocation.longitude, searchRadiusMeters) {
+    var hasUserAdjustedZoom by remember(searchRadiusMeters) {
         mutableStateOf(false)
     }
     var selectedGroup by remember(groups) {
@@ -239,9 +249,11 @@ fun NearbyStoresMapView(
         val widthPx = with(density) { maxWidth.toPx() }
         val heightPx = with(density) { maxHeight.toPx() }
         val minDimPx = minOf(widthPx, heightPx)
+        val latestWidthPx by rememberUpdatedState(widthPx)
+        val latestHeightPx by rememberUpdatedState(heightPx)
 
         LaunchedEffect(centerLocation.latitude, centerLocation.longitude, searchRadiusMeters, minDimPx) {
-            if (!hasUserAdjustedCamera && minDimPx > 0f) {
+            if (!hasUserAdjustedZoom && minDimPx > 0f) {
                 cameraLat = centerLocation.latitude
                 cameraLon = centerLocation.longitude
                 zoom = computeAutoFitZoom(centerLocation.latitude, searchRadiusMeters, minDimPx, tileSizePx)
@@ -293,20 +305,71 @@ fun NearbyStoresMapView(
             }
         }
 
-        // Interactive map canvas with pan + pinch zoom
+        // Interactive map canvas with 1-finger pan and 2-finger pinch-to-zoom around centroid
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(worldSizePx) {
-                    detectTransformGestures { _, pan, zoomChange, _ ->
-                        hasUserAdjustedCamera = true
-                        val nextZoom = (zoom + log2(zoomChange.coerceIn(0.5f, 2.0f))).coerceIn(6.0f, 17.5f)
-                        val curWorldSize = tileSizePx * 2.0.pow(zoom.toDouble())
-                        val nextNormX = (lonToNormX(cameraLon) - pan.x / curWorldSize).coerceIn(0.0, 1.0)
-                        val nextNormY = (latToNormY(cameraLat) - pan.y / curWorldSize).coerceIn(0.005, 0.995)
-                        cameraLon = (nextNormX * 360.0) - 180.0
-                        cameraLat = normYToLat(nextNormY)
-                        zoom = nextZoom
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        var zoomAccum = 1f
+                        var panAccum = Offset.Zero
+                        var pastTouchSlop = false
+                        val touchSlop = viewConfiguration.touchSlop
+
+                        awaitFirstDown(requireUnconsumed = false)
+                        do {
+                            val event = awaitPointerEvent()
+                            val canceled = event.changes.any { it.isConsumed }
+                            if (!canceled) {
+                                val zoomChange = event.calculateZoom()
+                                val panChange = event.calculatePan()
+                                val pressedCount = event.changes.count { it.pressed }
+
+                                if (!pastTouchSlop) {
+                                    zoomAccum *= zoomChange
+                                    panAccum += panChange
+                                    val centroidSize = event.calculateCentroidSize(useCurrent = false)
+                                    val zoomMotion = kotlin.math.abs(1f - zoomAccum) * centroidSize
+                                    val panMotion = panAccum.getDistance()
+                                    if (pressedCount >= 2 || zoomMotion > touchSlop || panMotion > touchSlop) {
+                                        pastTouchSlop = true
+                                    }
+                                }
+
+                                if (pastTouchSlop) {
+                                    val centroid = event.calculateCentroid(useCurrent = false)
+                                    val w = latestWidthPx.toDouble()
+                                    val h = latestHeightPx.toDouble()
+                                    if (w > 0.0 && h > 0.0 && (zoomChange != 1f || panChange != Offset.Zero)) {
+                                        hasUserAdjustedZoom = true
+                                        val oldWorldSize = tileSizePx * 2.0.pow(zoom.toDouble())
+                                        val anchorX = if (centroid.isSpecified) centroid.x.toDouble() else w / 2.0
+                                        val anchorY = if (centroid.isSpecified) centroid.y.toDouble() else h / 2.0
+
+                                        val anchorNormX = lonToNormX(cameraLon) + (anchorX - w / 2.0) / oldWorldSize
+                                        val anchorNormY = latToNormY(cameraLat) + (anchorY - h / 2.0) / oldWorldSize
+
+                                        val safeZoomChange = zoomChange.coerceIn(0.5f, 2.0f)
+                                        val nextZoom = (zoom + log2(safeZoomChange)).coerceIn(6.0f, 18.0f)
+                                        val newWorldSize = tileSizePx * 2.0.pow(nextZoom.toDouble())
+
+                                        val nextCamNormX = (anchorNormX - (anchorX + panChange.x - w / 2.0) / newWorldSize)
+                                            .coerceIn(0.0, 1.0)
+                                        val nextCamNormY = (anchorNormY - (anchorY + panChange.y - h / 2.0) / newWorldSize)
+                                            .coerceIn(0.005, 0.995)
+
+                                        cameraLon = (nextCamNormX * 360.0) - 180.0
+                                        cameraLat = normYToLat(nextCamNormY)
+                                        zoom = nextZoom
+                                    }
+                                    event.changes.forEach { change ->
+                                        if (change.positionChanged() || pressedCount >= 2) {
+                                            change.consume()
+                                        }
+                                    }
+                                }
+                            }
+                        } while (!canceled && event.changes.any { it.pressed })
                     }
                 }
         ) {
@@ -464,8 +527,8 @@ fun NearbyStoresMapView(
                 }
                 FilledTonalIconButton(
                     onClick = {
-                        hasUserAdjustedCamera = true
-                        zoom = (zoom + 0.8f).coerceAtMost(17.5f)
+                        hasUserAdjustedZoom = true
+                        zoom = (zoom + 0.8f).coerceAtMost(18.0f)
                     },
                     modifier = Modifier
                         .size(40.dp)
@@ -475,7 +538,7 @@ fun NearbyStoresMapView(
                 }
                 FilledTonalIconButton(
                     onClick = {
-                        hasUserAdjustedCamera = true
+                        hasUserAdjustedZoom = true
                         zoom = (zoom - 0.8f).coerceAtLeast(6.0f)
                     },
                     modifier = Modifier
@@ -486,13 +549,15 @@ fun NearbyStoresMapView(
                 }
                 FilledTonalIconButton(
                     onClick = {
-                        hasUserAdjustedCamera = false
+                        hasUserAdjustedZoom = true
                         cameraLat = centerLocation.latitude
                         cameraLon = centerLocation.longitude
-                        zoom = computeAutoFitZoom(centerLocation.latitude, searchRadiusMeters, minDimPx, tileSizePx)
                     },
                     modifier = Modifier
                         .size(40.dp)
+                        .semantics {
+                            stateDescription = String.format(Locale.US, "zoom=%.1f", zoom)
+                        }
                         .testTag("map_recenter_button")
                 ) {
                     Icon(Icons.Filled.MyLocation, contentDescription = "Centra mappa")

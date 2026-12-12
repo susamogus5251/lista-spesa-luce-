@@ -15,6 +15,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
@@ -386,10 +389,26 @@ class AppUiButtonsRobolectricTest {
         composeRule.onNodeWithTag("store_cost_estimate_node_1").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("open_map_node_1").performScrollTo().performClick()
 
-        // Switch to full-screen Map view and tap store logo pin
+        // Switch to full-screen Map view, zoom in, recenter preserving zoom, and tap store logo pin
         composeRule.onNodeWithTag("view_mode_map").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("nearby_stores_fullscreen_map").assertIsDisplayed()
+
+        val initialZoomDesc = composeRule.onNodeWithTag("map_recenter_button")
+            .fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+        composeRule.onNodeWithTag("map_zoom_in_button").performClick()
+        composeRule.onNodeWithTag("map_zoom_in_button").performClick()
+        composeRule.waitForIdle()
+        val zoomedInDesc = composeRule.onNodeWithTag("map_recenter_button")
+            .fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+        assertTrue(zoomedInDesc != initialZoomDesc)
+
+        composeRule.onNodeWithTag("map_recenter_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("map_recenter_button").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, zoomedInDesc)
+        )
+
         composeRule.onNodeWithTag("map_pin_node_1").performClick()
         composeRule.onNodeWithTag("map_selected_store_card").assertIsDisplayed()
     }

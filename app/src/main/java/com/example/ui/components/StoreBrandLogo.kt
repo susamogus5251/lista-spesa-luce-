@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.BakeryDining
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Eco
 import androidx.compose.material.icons.filled.LocalGroceryStore
+import androidx.compose.material.icons.filled.LocalMall
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.SetMeal
 import androidx.compose.material.icons.filled.Storefront
@@ -207,6 +208,75 @@ object StoreBrandCatalog {
                 contentColor = Color.White,
                 accentColor = Color(0xFFFF5252)
             )
+            "gulliver" in haystack -> StoreBrandVisual(
+                brandKey = "gulliver",
+                badgeText = "GUL",
+                backgroundColor = Color(0xFF00838F),
+                contentColor = Color.White,
+                accentColor = Color(0xFFFFCA28),
+                isCircular = false
+            )
+            "galassia" in haystack -> StoreBrandVisual(
+                brandKey = "galassia",
+                badgeText = "GAL",
+                backgroundColor = Color(0xFF4527A0),
+                contentColor = Color.White,
+                accentColor = Color(0xFFFFD54F)
+            )
+            "oasi" in haystack || "tigre" in haystack -> StoreBrandVisual(
+                brandKey = "oasi",
+                badgeText = "OASI",
+                backgroundColor = Color(0xFFD84315),
+                contentColor = Color.White,
+                accentColor = Color(0xFFFFE082),
+                isCircular = false
+            )
+            "dpiù" in haystack || "dpiu" in haystack || "d-più" in haystack || "d più" in haystack -> StoreBrandVisual(
+                brandKey = "dpiu",
+                badgeText = "D+",
+                backgroundColor = Color(0xFF2E7D32),
+                contentColor = Color(0xFFFFEB3B),
+                accentColor = Color(0xFFFFEB3B)
+            )
+            "in's" in haystack || "ins mercato" in haystack -> StoreBrandVisual(
+                brandKey = "ins",
+                badgeText = "IN'S",
+                backgroundColor = Color(0xFFC62828),
+                contentColor = Color.White,
+                accentColor = Color(0xFFFFCDD2),
+                isCircular = false
+            )
+            "ekom" in haystack -> StoreBrandVisual(
+                brandKey = "ekom",
+                badgeText = "EKOM",
+                backgroundColor = Color(0xFFEF6C00),
+                contentColor = Color.White,
+                accentColor = Color(0xFFFFE0B2),
+                isCircular = false
+            )
+            "basko" in haystack -> StoreBrandVisual(
+                brandKey = "basko",
+                badgeText = "BASKO",
+                backgroundColor = Color(0xFF1B5E20),
+                contentColor = Color.White,
+                accentColor = Color(0xFFC8E6C9),
+                isCircular = false
+            )
+            "risparmio casa" in haystack -> StoreBrandVisual(
+                brandKey = "risparmiocasa",
+                badgeText = "RC",
+                backgroundColor = Color(0xFFD81B60),
+                contentColor = Color.White,
+                accentColor = Color(0xFFF8BBD0)
+            )
+            "decò" in haystack || "deco" in haystack -> StoreBrandVisual(
+                brandKey = "deco",
+                badgeText = "DECÒ",
+                backgroundColor = Color(0xFF1565C0),
+                contentColor = Color.White,
+                accentColor = Color(0xFFBBDEFB),
+                isCircular = false
+            )
             else -> resolveByShopType(name, shopType)
         }
     }
@@ -260,7 +330,16 @@ object StoreBrandCatalog {
                 accentColor = Color(0xFFB2DFDB),
                 fallbackIcon = Icons.Filled.CleaningServices
             )
-            "supermarket", "department_store", "wholesale" -> StoreBrandVisual(
+            "mall" -> StoreBrandVisual(
+                brandKey = "mall",
+                badgeText = "CC",
+                backgroundColor = Color(0xFF3949AB),
+                contentColor = Color.White,
+                accentColor = Color(0xFFC5CAE9),
+                fallbackIcon = Icons.Filled.LocalMall,
+                isCircular = false
+            )
+            "supermarket", "hypermarket", "department_store", "wholesale", "discount" -> StoreBrandVisual(
                 brandKey = "generic_supermarket",
                 badgeText = initials,
                 backgroundColor = Color(0xFF2E6B3E),
