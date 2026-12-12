@@ -73,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -537,6 +538,11 @@ private fun StoreMatchGroupCard(
         String.format(Locale.ITALIAN, "%.1f km", store.distanceMeters / 1000.0)
     }
 
+    val minEuro = group.estimatedCostMinEuro
+        ?: group.matchedProducts.mapNotNull { it.estimatedPriceEuro }.sum().takeIf { it > 0.0 }?.times(0.92)
+    val maxEuro = group.estimatedCostMaxEuro
+        ?: group.matchedProducts.mapNotNull { it.estimatedPriceEuro }.sum().takeIf { it > 0.0 }?.times(1.10)?.coerceAtLeast(minEuro ?: 0.0)
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -583,6 +589,21 @@ private fun StoreMatchGroupCard(
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Bold
                         )
+                        if (minEuro != null && maxEuro != null) {
+                            val midEuro = (minEuro + maxEuro) / 2.0
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    text = String.format(Locale.ITALIAN, "~€%.2f", midEuro),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
@@ -705,6 +726,55 @@ private fun StoreMatchGroupCard(
                 }
             }
 
+            if (minEuro != null && maxEuro != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics(mergeDescendants = true) {}
+                        .testTag("store_cost_estimate_${store.osmId}")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Euro,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Stima totale spesa",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            Text(
+                                text = group.estimatedCostNote
+                                    ?: "Stima basata su quantità e insegna",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = String.format(Locale.ITALIAN, "€%.2f–€%.2f", minEuro, maxEuro),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                }
+            }
+
             if (group.storeSummaryNote.isNotBlank()) {
                 Text(
                     text = group.storeSummaryNote,
@@ -718,56 +788,6 @@ private fun StoreMatchGroupCard(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     group.matchedProducts.forEach { prod ->
                         MatchedProductRow(product = prod)
-                    }
-                }
-
-                val minEuro = group.estimatedCostMinEuro
-                val maxEuro = group.estimatedCostMaxEuro
-                if (minEuro != null && maxEuro != null) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("store_cost_estimate_${store.osmId}")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Euro,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Spesa stimata",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer
-                                )
-                                Text(
-                                    text = group.estimatedCostNote
-                                        ?: "Stima basata su quantità e insegna",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = String.format(Locale.ITALIAN, "€%.2f–€%.2f", minEuro, maxEuro),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                        }
                     }
                 }
             }
@@ -982,13 +1002,23 @@ private fun EfficientTripSummaryCard(
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                     fontWeight = FontWeight.Bold
                 )
+                val bestCostText = if (bestStore.estimatedCostMinEuro != null && bestStore.estimatedCostMaxEuro != null) {
+                    String.format(
+                        Locale.ITALIAN,
+                        " (totale stimato €%.2f–€%.2f)",
+                        bestStore.estimatedCostMinEuro,
+                        bestStore.estimatedCostMaxEuro
+                    )
+                } else {
+                    ""
+                }
                 val summaryText = if (bestCount >= total) {
-                    "Un solo viaggio basta: da ${bestStore.store.name} trovi tutti i $total articoli della lista."
+                    "Un solo viaggio basta: da ${bestStore.store.name} trovi tutti i $total articoli$bestCostText."
                 } else if (complementaryStore != null && complementaryCoverCount > 0) {
                     val combinedTotal = (bestCount + complementaryCoverCount).coerceAtMost(total)
-                    "Da ${bestStore.store.name} prendi $bestCount/$total articoli; con ${complementaryStore.store.name} arrivi a $combinedTotal/$total."
+                    "Da ${bestStore.store.name} prendi $bestCount/$total articoli$bestCostText; con ${complementaryStore.store.name} arrivi a $combinedTotal/$total."
                 } else {
-                    "Da ${bestStore.store.name} trovi il maggior numero di articoli: $bestCount su $total."
+                    "Da ${bestStore.store.name} trovi $bestCount su $total articoli$bestCostText."
                 }
                 Text(
                     text = summaryText,

@@ -258,5 +258,6 @@ class StoreWebsiteAndMatcherTest {
         )
         val matched = StoreOffersMatcherRepository().matchItemsToNearbyStores(stores, items)
         assertEquals(25, matched.size)
+        assertTrue(matched.all { (it.estimatedCostMinEuro ?: 0.0) > 0.0 && (it.estimatedCostMaxEuro ?: 0.0) >= (it.estimatedCostMinEuro ?: 0.0) })
     }
 }

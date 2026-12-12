@@ -624,23 +624,39 @@ private fun StoreMapPin(
                 }
             }
         }
+        val minEuro = group.estimatedCostMinEuro
+        val maxEuro = group.estimatedCostMaxEuro
         Surface(
-            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
             shape = RoundedCornerShape(6.dp),
             shadowElevation = 2.dp
         ) {
-            Text(
-                text = if (isSelected) store.name else store.brand.ifBlank { store.name },
-                style = MaterialTheme.typography.labelSmall,
-                fontSize = 10.sp,
-                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .padding(horizontal = 5.dp, vertical = 1.dp)
-                    .widthIn(max = if (isSelected) 150.dp else 88.dp)
-            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = if (isSelected) store.name else store.brand.ifBlank { store.name },
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 10.sp,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = if (isSelected) 150.dp else 90.dp)
+                )
+                if (minEuro != null && maxEuro != null) {
+                    val midEuro = (minEuro + maxEuro) / 2.0
+                    Text(
+                        text = String.format(Locale.ITALIAN, "~€%.2f", midEuro),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
+                        maxLines = 1
+                    )
+                }
+            }
         }
     }
 }
@@ -705,6 +721,39 @@ private fun SelectedStoreMapCard(
                     Icon(Icons.Filled.Close, contentDescription = "Chiudi dettaglio negozio")
                 }
             }
+            val minEuro = group.estimatedCostMinEuro
+                ?: group.matchedProducts.mapNotNull { it.estimatedPriceEuro }.sum().takeIf { it > 0.0 }?.times(0.92)
+            val maxEuro = group.estimatedCostMaxEuro
+                ?: group.matchedProducts.mapNotNull { it.estimatedPriceEuro }.sum().takeIf { it > 0.0 }?.times(1.10)?.coerceAtLeast(minEuro ?: 0.0)
+            if (minEuro != null && maxEuro != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Totale spesa stimato",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Text(
+                            text = String.format(Locale.ITALIAN, "€%.2f–€%.2f", minEuro, maxEuro),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -712,17 +761,6 @@ private fun SelectedStoreMapCard(
             ) {
                 Text(
                     text = buildString {
-                        if (group.estimatedCostMinEuro != null && group.estimatedCostMaxEuro != null) {
-                            append(
-                                String.format(
-                                    Locale.ITALIAN,
-                                    "Stima ~€%.2f–€%.2f",
-                                    group.estimatedCostMinEuro,
-                                    group.estimatedCostMaxEuro
-                                )
-                            )
-                            append(" • ")
-                        }
                         if (group.offersCount > 0) {
                             append("${group.offersCount} offerte • ")
                         }

@@ -387,6 +387,8 @@ class AppUiButtonsRobolectricTest {
         composeRule.onNodeWithTag("stores_lazy_column").performScrollToNode(hasTestTag("store_group_node_1"))
         composeRule.onNodeWithTag("store_group_node_1").assertIsDisplayed()
         composeRule.onNodeWithTag("store_cost_estimate_node_1").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("store_cost_estimate_node_1").assertTextContains("Stima totale spesa", substring = true)
+        composeRule.onNodeWithTag("store_cost_estimate_node_1").assertTextContains("€2,30–€2,90", substring = true)
         composeRule.onNodeWithTag("open_map_node_1").performScrollTo().performClick()
 
         // Switch to full-screen Map view, zoom in, recenter preserving zoom, and tap store logo pin
@@ -411,6 +413,8 @@ class AppUiButtonsRobolectricTest {
 
         composeRule.onNodeWithTag("map_pin_node_1").performClick()
         composeRule.onNodeWithTag("map_selected_store_card").assertIsDisplayed()
+        composeRule.onNodeWithText("Totale spesa stimato").assertIsDisplayed()
+        composeRule.onNodeWithText("€2,30–€2,90").assertIsDisplayed()
     }
 
     @Test

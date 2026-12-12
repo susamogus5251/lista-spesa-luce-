@@ -218,6 +218,8 @@ class FamilyShoppingViewModel(
 
     private var storeSearchJob: Job? = null
     private var livePromosJob: Job? = null
+    private var rematchJob: Job? = null
+    private var lastMatchedListSignature: String? = null
 
     private val appLifecycleObserver = object : DefaultLifecycleObserver {
         override fun onStart(owner: LifecycleOwner) {
@@ -256,6 +258,25 @@ class FamilyShoppingViewModel(
             remoteSyncEventsFlow.collect { (_, events) ->
                 handleRemoteSyncEvents(events)
             }
+        }
+
+        viewModelScope.launch {
+            itemsState
+                .map { ui ->
+                    (ui as? UiState.Success)?.data?.let { items ->
+                        buildPendingSignature(items.filter { !it.checked })
+                    }
+                }
+                .distinctUntilChanged()
+                .collect { signature ->
+                    if (signature == null || signature == lastMatchedListSignature) return@collect
+                    val stores = _rawNearbyPlaces.value
+                    val loc = _locationState.value
+                    if (_hasSearchedStores.value && stores.isNotEmpty() && loc != null && _storeGroupsState.value !is UiState.Loading) {
+                        val pending = (itemsState.value as? UiState.Success)?.data.orEmpty().filter { !it.checked }
+                        recomputeMatchesForExistingStores(loc, stores, pending)
+                    }
+                }
         }
     }
 
@@ -768,6 +789,7 @@ class FamilyShoppingViewModel(
             launchLivePromotionsFetch(loc.label, stores, pendingItems)
 
             if (pendingItems.isEmpty()) {
+                lastMatchedListSignature = buildPendingSignature(emptyList())
                 val emptyMatches = stores.map { store ->
                     StoreProductGroup(
                         store = store,
@@ -775,7 +797,7 @@ class FamilyShoppingViewModel(
                         missingItemNames = emptyList(),
                         totalRequestedItems = 0,
                         offersCount = 0,
-                        storeSummaryNote = "Aggiungi articoli alla lista per vedere quanti prodotti diversi puoi prendere qui."
+                        storeSummaryNote = "Aggiungi articoli alla lista per vedere la stima della spesa e i prodotti disponibili qui."
                     )
                 }
                 _storeGroupsState.value = UiState.Success(emptyMatches)
@@ -783,6 +805,7 @@ class FamilyShoppingViewModel(
             }
 
             val matchedGroups = offersMatcher.matchItemsToNearbyStores(stores, pendingItems)
+            lastMatchedListSignature = buildPendingSignature(pendingItems)
             _storeGroupsState.value = UiState.Success(
                 applySortMode(matchedGroups, _storeSortMode.value)
             )
@@ -798,6 +821,46 @@ class FamilyShoppingViewModel(
             _storeGroupsState.value = UiState.Error(
                 e.localizedMessage ?: "Errore durante l'abbinamento prodotti e negozi."
             )
+        }
+    }
+
+    private fun buildPendingSignature(pendingItems: List<ShoppingItem>): String =
+        pendingItems.sortedBy { it.id }.joinToString("|") { "${it.id}:${it.name}:${it.quantity}:${it.unit}:${it.category}" }
+
+    private fun recomputeMatchesForExistingStores(
+        loc: LocationState,
+        stores: List<NearbyPlace>,
+        pendingItems: List<ShoppingItem>
+    ) {
+        rematchJob?.cancel()
+        rematchJob = viewModelScope.launch {
+            delay(250L)
+            lastMatchedListSignature = buildPendingSignature(pendingItems)
+            launchLivePromotionsFetch(loc.label, stores, pendingItems)
+            if (pendingItems.isEmpty()) {
+                val emptyMatches = stores.map { store ->
+                    StoreProductGroup(
+                        store = store,
+                        matchedProducts = emptyList(),
+                        missingItemNames = emptyList(),
+                        totalRequestedItems = 0,
+                        offersCount = 0,
+                        storeSummaryNote = "Aggiungi articoli alla lista per vedere la stima della spesa e i prodotti disponibili qui."
+                    )
+                }
+                _storeGroupsState.value = UiState.Success(emptyMatches)
+                return@launch
+            }
+            try {
+                val matchedGroups = offersMatcher.matchItemsToNearbyStores(stores, pendingItems)
+                _storeGroupsState.value = UiState.Success(
+                    applySortMode(matchedGroups, _storeSortMode.value)
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Live rematch failed", e)
+            }
         }
     }
 
