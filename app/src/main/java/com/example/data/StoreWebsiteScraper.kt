@@ -20,8 +20,9 @@ import java.util.concurrent.TimeUnit
 
 private const val TAG = "StoreWebsiteScraper"
 private const val SCRAPE_CACHE_TTL_MS = 15 * 60 * 1000L
-private const val MAX_DOMAINS_PER_SEARCH = 18
-private const val TOTAL_SCRAPE_BUDGET_MS = 6_500L
+private const val EMPTY_OFFERS_CACHE_TTL_MS = 2 * 60 * 1000L
+private const val MAX_DOMAINS_PER_SEARCH = 22
+private const val TOTAL_SCRAPE_BUDGET_MS = 10_000L
 
 data class ScrapedWebsiteOffer(
     val productTitle: String,
@@ -29,7 +30,8 @@ data class ScrapedWebsiteOffer(
     val priceLabel: String,
     val regularPriceLabel: String?,
     val promoBadge: String?,
-    val sourceUrl: String
+    val sourceUrl: String,
+    val isPromoOffer: Boolean = true
 )
 
 data class StoreWebsiteSnapshot(
@@ -43,177 +45,238 @@ data class StoreWebsiteSnapshot(
 
 object StoreWebsiteResolver {
 
-    private data class ChainSiteConfig(
+    internal data class ChainSiteConfig(
         val key: String,
         val offersUrls: List<String>,
-        val homeUrl: String
+        val catalogUrls: List<String> = emptyList(),
+        val homeUrl: String,
+        val flyerSlug: String? = key,
+        val searchUrlTemplate: String? = null
     )
 
     private val chainConfigs = listOf(
         ChainSiteConfig(
             key = "lidl",
-            offersUrls = listOf("https://www.lidl.it/c/offerte-settimanali/a10023787", "https://www.lidl.it/"),
-            homeUrl = "https://www.lidl.it/"
+            offersUrls = listOf("https://www.lidl.it/c/offerte-settimanali/a10023787", "https://www.lidl.it/offerte-settimanali"),
+            catalogUrls = listOf("https://www.lidl.it/"),
+            homeUrl = "https://www.lidl.it/",
+            searchUrlTemplate = "https://www.lidl.it/q/search?q=%s"
         ),
         ChainSiteConfig(
             key = "esselunga",
-            offersUrls = listOf("https://www.esselunga.it/it-it/promozioni/volantini.html", "https://www.esselunga.it/"),
-            homeUrl = "https://www.esselunga.it/"
+            offersUrls = listOf("https://www.esselunga.it/it-it/promozioni/volantini.html"),
+            catalogUrls = listOf("https://spesaonline.esselunga.it/commerce/nav/superstore/store/home", "https://www.esselunga.it/"),
+            homeUrl = "https://www.esselunga.it/",
+            searchUrlTemplate = "https://spesaonline.esselunga.it/commerce/nav/superstore/store/search/%s"
         ),
         ChainSiteConfig(
             key = "eurospin",
-            offersUrls = listOf("https://www.eurospin.it/promozioni/", "https://www.eurospin.it/"),
-            homeUrl = "https://www.eurospin.it/"
+            offersUrls = listOf("https://www.eurospin.it/promozioni/"),
+            catalogUrls = listOf("https://laspesaonline.eurospin.it/", "https://www.eurospin.it/"),
+            homeUrl = "https://www.eurospin.it/",
+            searchUrlTemplate = "https://laspesaonline.eurospin.it/ricerca?q=%s"
         ),
         ChainSiteConfig(
             key = "conad",
-            offersUrls = listOf("https://www.conad.it/promozioni", "https://www.conad.it/"),
-            homeUrl = "https://www.conad.it/"
+            offersUrls = listOf("https://www.conad.it/promozioni"),
+            catalogUrls = listOf("https://spesaonline.conad.it/", "https://www.conad.it/"),
+            homeUrl = "https://www.conad.it/",
+            searchUrlTemplate = "https://spesaonline.conad.it/ricerca?q=%s"
         ),
         ChainSiteConfig(
             key = "coop",
-            offersUrls = listOf("https://www.coop.it/offerte-e-promozioni", "https://www.coop.it/"),
-            homeUrl = "https://www.coop.it/"
+            offersUrls = listOf("https://www.coop.it/offerte-e-promozioni"),
+            catalogUrls = listOf("https://www.easycoop.com/", "https://www.coop.it/"),
+            homeUrl = "https://www.coop.it/",
+            searchUrlTemplate = "https://www.easycoop.com/catalogsearch/result/?q=%s"
         ),
         ChainSiteConfig(
             key = "carrefour",
-            offersUrls = listOf("https://www.carrefour.it/promozioni", "https://www.carrefour.it/"),
-            homeUrl = "https://www.carrefour.it/"
+            offersUrls = listOf("https://www.carrefour.it/promozioni"),
+            catalogUrls = listOf("https://www.carrefour.it/spesa-online", "https://www.carrefour.it/"),
+            homeUrl = "https://www.carrefour.it/",
+            searchUrlTemplate = "https://www.carrefour.it/ricerca?q=%s"
         ),
         ChainSiteConfig(
             key = "aldi",
-            offersUrls = listOf("https://www.aldi.it/offerte.html", "https://www.aldi.it/"),
+            offersUrls = listOf("https://www.aldi.it/offerte.html"),
+            catalogUrls = listOf("https://www.aldi.it/prodotti.html", "https://www.aldi.it/"),
             homeUrl = "https://www.aldi.it/"
         ),
         ChainSiteConfig(
             key = "md",
-            offersUrls = listOf("https://www.mdspa.it/offerte/", "https://www.mdspa.it/"),
-            homeUrl = "https://www.mdspa.it/"
+            offersUrls = listOf("https://www.mdspa.it/offerte/"),
+            catalogUrls = listOf("https://www.mdwebstore.it/", "https://www.mdspa.it/"),
+            homeUrl = "https://www.mdspa.it/",
+            searchUrlTemplate = "https://www.mdwebstore.it/ricerca?q=%s"
         ),
         ChainSiteConfig(
             key = "penny",
-            offersUrls = listOf("https://www.penny.it/offerte", "https://www.penny.it/"),
-            homeUrl = "https://www.penny.it/"
+            offersUrls = listOf("https://www.penny.it/offerte"),
+            catalogUrls = listOf("https://www.penny.it/"),
+            homeUrl = "https://www.penny.it/",
+            flyerSlug = "penny-market"
         ),
         ChainSiteConfig(
             key = "bennet",
-            offersUrls = listOf("https://www.bennet.com/promozioni", "https://www.bennet.com/volantino", "https://www.bennet.com/"),
-            homeUrl = "https://www.bennet.com/"
+            offersUrls = listOf("https://www.bennet.com/promozioni", "https://www.bennet.com/volantino"),
+            catalogUrls = listOf("https://www.bennet.com/spesa-online", "https://www.bennet.com/"),
+            homeUrl = "https://www.bennet.com/",
+            searchUrlTemplate = "https://www.bennet.com/search?text=%s"
         ),
         ChainSiteConfig(
             key = "tigros",
-            offersUrls = listOf("https://www.tigros.it/page/volantini", "https://www.tigros.it/"),
-            homeUrl = "https://www.tigros.it/"
+            offersUrls = listOf("https://www.tigros.it/page/volantini"),
+            catalogUrls = listOf("https://www.tigros.it/shop", "https://www.tigros.it/"),
+            homeUrl = "https://www.tigros.it/",
+            searchUrlTemplate = "https://www.tigros.it/shop/search?q=%s"
         ),
         ChainSiteConfig(
             key = "iper",
-            offersUrls = listOf("https://www.iper.it/offerte-volantino/", "https://www.iper.it/offerte/", "https://www.iper.it/"),
-            homeUrl = "https://www.iper.it/"
+            offersUrls = listOf("https://www.iper.it/offerte-volantino/", "https://www.iper.it/offerte/"),
+            catalogUrls = listOf("https://www.iper.it/spesa-online/", "https://www.iper.it/"),
+            homeUrl = "https://www.iper.it/",
+            searchUrlTemplate = "https://www.iper.it/spesa-online/ricerca?q=%s"
         ),
         ChainSiteConfig(
             key = "pam",
-            offersUrls = listOf("https://www.pampanorama.it/offerte", "https://www.pampanorama.it/"),
-            homeUrl = "https://www.pampanorama.it/"
+            offersUrls = listOf("https://www.pampanorama.it/offerte"),
+            catalogUrls = listOf("https://pamacasa.pampanorama.it/", "https://www.pampanorama.it/"),
+            homeUrl = "https://www.pampanorama.it/",
+            flyerSlug = "pam",
+            searchUrlTemplate = "https://pamacasa.pampanorama.it/ricerca?q=%s"
         ),
         ChainSiteConfig(
             key = "despar",
-            offersUrls = listOf("https://www.despar.it/it/offerte/", "https://www.despar.it/"),
+            offersUrls = listOf("https://www.despar.it/it/offerte/"),
+            catalogUrls = listOf("https://www.despar.it/it/prodotti/", "https://www.despar.it/"),
             homeUrl = "https://www.despar.it/"
         ),
         ChainSiteConfig(
             key = "famila",
-            offersUrls = listOf("https://www.famila.it/offerte/", "https://www.famila.it/"),
-            homeUrl = "https://www.famila.it/"
+            offersUrls = listOf("https://www.famila.it/offerte/"),
+            catalogUrls = listOf("https://www.cosicomodo.it/famila", "https://www.famila.it/"),
+            homeUrl = "https://www.famila.it/",
+            searchUrlTemplate = "https://www.cosicomodo.it/famila/ricerca?q=%s"
         ),
         ChainSiteConfig(
             key = "unes",
-            offersUrls = listOf("https://www.unes.it/offerte/", "https://www.unes.it/"),
-            homeUrl = "https://www.unes.it/"
+            offersUrls = listOf("https://www.unes.it/offerte/"),
+            catalogUrls = listOf("https://www.u2supermercato.it/", "https://www.unes.it/"),
+            homeUrl = "https://www.unes.it/",
+            searchUrlTemplate = "https://www.u2supermercato.it/ricerca?q=%s"
         ),
         ChainSiteConfig(
             key = "gigante",
-            offersUrls = listOf("https://www.ilgigante.net/offerte/", "https://www.ilgigante.net/"),
-            homeUrl = "https://www.ilgigante.net/"
+            offersUrls = listOf("https://www.ilgigante.net/offerte/"),
+            catalogUrls = listOf("https://www.cosicomodo.it/ilgigante", "https://www.ilgigante.net/"),
+            homeUrl = "https://www.ilgigante.net/",
+            flyerSlug = "il-gigante",
+            searchUrlTemplate = "https://www.cosicomodo.it/ilgigante/ricerca?q=%s"
         ),
         ChainSiteConfig(
             key = "todis",
-            offersUrls = listOf("https://www.todis.it/offerte/", "https://www.todis.it/"),
+            offersUrls = listOf("https://www.todis.it/offerte/"),
+            catalogUrls = listOf("https://www.todis.it/"),
             homeUrl = "https://www.todis.it/"
         ),
         ChainSiteConfig(
             key = "crai",
-            offersUrls = listOf("https://www.craiweb.it/offerte/", "https://www.craiweb.it/"),
+            offersUrls = listOf("https://www.craiweb.it/offerte/"),
+            catalogUrls = listOf("https://www.craispesaonline.it/", "https://www.craiweb.it/"),
             homeUrl = "https://www.craiweb.it/"
         ),
         ChainSiteConfig(
             key = "sigma",
-            offersUrls = listOf("https://www.supersigma.com/offerte/", "https://www.supersigma.com/"),
+            offersUrls = listOf("https://www.supersigma.com/offerte/"),
+            catalogUrls = listOf("https://www.supersigma.com/"),
             homeUrl = "https://www.supersigma.com/"
         ),
         ChainSiteConfig(
             key = "deco",
-            offersUrls = listOf("https://www.supermercatideco.it/offerte/", "https://www.supermercatideco.it/"),
+            offersUrls = listOf("https://www.supermercatideco.it/offerte/"),
+            catalogUrls = listOf("https://www.supermercatideco.it/"),
             homeUrl = "https://www.supermercatideco.it/"
         ),
         ChainSiteConfig(
             key = "iperal",
-            offersUrls = listOf("https://www.iperal.it/offerte/", "https://www.iperal.it/"),
-            homeUrl = "https://www.iperal.it/"
+            offersUrls = listOf("https://www.iperal.it/offerte/"),
+            catalogUrls = listOf("https://www.iperalspesaonline.it/", "https://www.iperal.it/"),
+            homeUrl = "https://www.iperal.it/",
+            searchUrlTemplate = "https://www.iperalspesaonline.it/ricerca?q=%s"
         ),
         ChainSiteConfig(
             key = "naturasi",
-            offersUrls = listOf("https://www.naturasi.it/offerte", "https://www.naturasi.it/"),
-            homeUrl = "https://www.naturasi.it/"
+            offersUrls = listOf("https://www.naturasi.it/offerte"),
+            catalogUrls = listOf("https://www.naturasi.it/spesa-online", "https://www.naturasi.it/"),
+            homeUrl = "https://www.naturasi.it/",
+            searchUrlTemplate = "https://www.naturasi.it/catalogsearch/result/?q=%s"
         ),
         ChainSiteConfig(
             key = "tigota",
-            offersUrls = listOf("https://www.tigota.it/it/offerte", "https://www.tigota.it/"),
-            homeUrl = "https://www.tigota.it/"
+            offersUrls = listOf("https://www.tigota.it/it/offerte"),
+            catalogUrls = listOf("https://www.tigota.it/it/"),
+            homeUrl = "https://www.tigota.it/",
+            searchUrlTemplate = "https://www.tigota.it/it/search?q=%s"
         ),
         ChainSiteConfig(
             key = "gulliver",
-            offersUrls = listOf("https://www.supergulliver.it/volantino/", "https://www.supergulliver.it/"),
+            offersUrls = listOf("https://www.supergulliver.it/volantino/"),
+            catalogUrls = listOf("https://www.supergulliver.it/"),
             homeUrl = "https://www.supergulliver.it/"
         ),
         ChainSiteConfig(
             key = "galassia",
-            offersUrls = listOf("https://www.supermercatigalassia.it/offerte/", "https://www.supermercatigalassia.it/"),
+            offersUrls = listOf("https://www.supermercatigalassia.it/offerte/"),
+            catalogUrls = listOf("https://www.supermercatigalassia.it/"),
             homeUrl = "https://www.supermercatigalassia.it/"
         ),
         ChainSiteConfig(
             key = "oasi",
-            offersUrls = listOf("https://www.oasitigre.it/offerte/", "https://www.oasitigre.it/"),
+            offersUrls = listOf("https://www.oasitigre.it/offerte/"),
+            catalogUrls = listOf("https://www.oasitigre.it/"),
             homeUrl = "https://www.oasitigre.it/"
         ),
         ChainSiteConfig(
             key = "dpiu",
-            offersUrls = listOf("https://www.d-piu.com/offerte/", "https://www.d-piu.com/"),
-            homeUrl = "https://www.d-piu.com/"
+            offersUrls = listOf("https://www.d-piu.com/offerte/"),
+            catalogUrls = listOf("https://www.d-piu.com/"),
+            homeUrl = "https://www.d-piu.com/",
+            flyerSlug = "dpiu"
         ),
         ChainSiteConfig(
             key = "ins",
-            offersUrls = listOf("https://www.insmercato.it/offerte/", "https://www.insmercato.it/"),
-            homeUrl = "https://www.insmercato.it/"
+            offersUrls = listOf("https://www.insmercato.it/offerte/"),
+            catalogUrls = listOf("https://www.insmercato.it/"),
+            homeUrl = "https://www.insmercato.it/",
+            flyerSlug = "ins-mercato"
         ),
         ChainSiteConfig(
             key = "ekom",
-            offersUrls = listOf("https://www.ekom.it/offerte/", "https://www.ekom.it/"),
+            offersUrls = listOf("https://www.ekom.it/offerte/"),
+            catalogUrls = listOf("https://www.ekom.it/"),
             homeUrl = "https://www.ekom.it/"
         ),
         ChainSiteConfig(
             key = "basko",
-            offersUrls = listOf("https://www.basko.it/offerte/", "https://www.basko.it/"),
-            homeUrl = "https://www.basko.it/"
+            offersUrls = listOf("https://www.basko.it/offerte/"),
+            catalogUrls = listOf("https://www.basko.it/spesa-online/", "https://www.basko.it/"),
+            homeUrl = "https://www.basko.it/",
+            searchUrlTemplate = "https://www.basko.it/spesa-online/ricerca?q=%s"
         ),
         ChainSiteConfig(
             key = "risparmiocasa",
-            offersUrls = listOf("https://www.risparmiocasa.com/volantino/", "https://www.risparmiocasa.com/"),
-            homeUrl = "https://www.risparmiocasa.com/"
+            offersUrls = listOf("https://www.risparmiocasa.com/volantino/"),
+            catalogUrls = listOf("https://www.risparmiocasa.com/"),
+            homeUrl = "https://www.risparmiocasa.com/",
+            flyerSlug = "risparmio-casa"
         ),
         ChainSiteConfig(
             key = "acquaesapone",
-            offersUrls = listOf("https://www.acquaesapone.it/offerte/", "https://www.acquaesapone.it/"),
-            homeUrl = "https://www.acquaesapone.it/"
+            offersUrls = listOf("https://www.acquaesapone.it/offerte/"),
+            catalogUrls = listOf("https://www.acquaesapone.it/"),
+            homeUrl = "https://www.acquaesapone.it/",
+            flyerSlug = "acqua-e-sapone"
         )
     )
 
@@ -229,7 +292,7 @@ object StoreWebsiteResolver {
         return withScheme.takeIf { it.length in 10..300 }
     }
 
-    private fun matchChainConfig(store: NearbyPlace): ChainSiteConfig? {
+    internal fun matchChainConfig(store: NearbyPlace): ChainSiteConfig? {
         val haystack = "${store.brand} ${store.name}".lowercase(Locale.ROOT)
         return when {
             "lidl" in haystack -> chainConfigs.first { it.key == "lidl" }
@@ -281,8 +344,10 @@ object StoreWebsiteResolver {
 
     fun resolveCandidateUrls(store: NearbyPlace): List<String> {
         val urls = linkedSetOf<String>()
-        matchChainConfig(store)?.let { cfg ->
+        val chainCfg = matchChainConfig(store)
+        chainCfg?.let { cfg ->
             urls.addAll(cfg.offersUrls)
+            urls.addAll(cfg.catalogUrls)
             urls.add(cfg.homeUrl)
         }
         normalizeUrl(store.websiteUrl)?.let { osmSite ->
@@ -292,7 +357,26 @@ object StoreWebsiteResolver {
                 urls.add("$base/offerte")
             }
         }
-        return urls.toList().take(3)
+        chainCfg?.flyerSlug?.let { slug ->
+            urls.add("https://www.promoqui.it/volantino/$slug")
+            urls.add("https://www.volantinofacile.it/$slug/volantino")
+        }
+        return urls.toList().take(6)
+    }
+
+    fun resolveItemSearchUrls(store: NearbyPlace, itemQueries: List<String>): List<String> {
+        val template = matchChainConfig(store)?.searchUrlTemplate
+            ?: normalizeUrl(store.websiteUrl)?.trimEnd('/')?.let { "$it/?s=%s" }
+            ?: return emptyList()
+        return itemQueries
+            .map { it.trim() }
+            .filter { it.length >= 3 }
+            .distinctBy { it.lowercase(Locale.ROOT) }
+            .take(4)
+            .map { query ->
+                val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+                template.replace("%s", encoded)
+            }
     }
 
     fun resolveDomainKey(store: NearbyPlace): String {
@@ -314,7 +398,7 @@ class StoreWebsiteScraper {
 
     private val client: OkHttpClient by lazy {
         val dispatcher = Dispatcher().apply {
-            maxRequests = 24
+            maxRequests = 32
             maxRequestsPerHost = 6
         }
         OkHttpClient.Builder()
@@ -325,7 +409,10 @@ class StoreWebsiteScraper {
             .build()
     }
 
-    suspend fun fetchOffersForStores(stores: List<NearbyPlace>): Map<String, StoreWebsiteSnapshot> =
+    suspend fun fetchOffersForStores(
+        stores: List<NearbyPlace>,
+        itemQueries: List<String> = emptyList()
+    ): Map<String, StoreWebsiteSnapshot> =
         withContext(Dispatchers.IO) {
             if (stores.isEmpty()) return@withContext emptyMap()
 
@@ -348,7 +435,12 @@ class StoreWebsiteScraper {
 
             uniqueTargets.forEach { (domainKey, pair) ->
                 val cached = cache[domainKey]
-                if (cached != null && now - cached.cachedAtMillis < SCRAPE_CACHE_TTL_MS) {
+                val ttl = if (cached?.snapshot?.offers?.isNotEmpty() == true) {
+                    SCRAPE_CACHE_TTL_MS
+                } else {
+                    EMPTY_OFFERS_CACHE_TTL_MS
+                }
+                if (cached != null && cached.snapshot.connected && now - cached.cachedAtMillis < ttl) {
                     results[domainKey] = cached.snapshot
                 } else {
                     pendingFetch.add(Triple(domainKey, pair.first, pair.second))
@@ -358,12 +450,15 @@ class StoreWebsiteScraper {
             if (pendingFetch.isNotEmpty()) {
                 withTimeoutOrNull(TOTAL_SCRAPE_BUDGET_MS) {
                     coroutineScope {
-                        pendingFetch.map { (domainKey, _, urls) ->
+                        pendingFetch.map { (domainKey, store, urls) ->
                             async {
                                 try {
-                                    val snap = scrapeSingleDomain(domainKey, urls)
+                                    val searchUrls = StoreWebsiteResolver.resolveItemSearchUrls(store, itemQueries)
+                                    val snap = scrapeSingleDomain(domainKey, urls, searchUrls)
                                     results[domainKey] = snap
-                                    cache[domainKey] = CachedSnapshot(snap, System.currentTimeMillis())
+                                    if (snap.connected) {
+                                        cache[domainKey] = CachedSnapshot(snap, System.currentTimeMillis())
+                                    }
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (e: Exception) {
@@ -378,9 +473,19 @@ class StoreWebsiteScraper {
             results.toMap()
         }
 
-    private fun scrapeSingleDomain(domainKey: String, candidateUrls: List<String>): StoreWebsiteSnapshot {
+    private fun scrapeSingleDomain(
+        domainKey: String,
+        candidateUrls: List<String>,
+        itemSearchUrls: List<String> = emptyList()
+    ): StoreWebsiteSnapshot {
         var bestFallback: StoreWebsiteSnapshot? = null
-        for (url in candidateUrls) {
+        val accumulatedOffers = mutableListOf<ScrapedWebsiteOffer>()
+        val seenOfferTitles = mutableSetOf<String>()
+        var firstConnectedUrl: String? = null
+        var firstConnectedTitle: String? = null
+        var longestSnippet = ""
+
+        fun collectFromUrl(url: String, isCatalogPage: Boolean) {
             try {
                 val request = Request.Builder()
                     .url(url)
@@ -403,9 +508,25 @@ class StoreWebsiteScraper {
                             body.trimStart().startsWith("{"))
                     ) {
                         val finalUrl = response.request.url.toString()
-                        val snapshot = parseWebsiteHtml(domainKey, finalUrl, body)
-                        if (snapshot.offers.isNotEmpty()) {
-                            return snapshot
+                        val snapshot = parseWebsiteHtml(
+                            domainKey = domainKey,
+                            sourceUrl = finalUrl,
+                            rawHtml = body,
+                            defaultAsPromo = !isCatalogPage && isPromoUrl(finalUrl)
+                        )
+                        if (firstConnectedUrl == null) {
+                            firstConnectedUrl = finalUrl
+                            firstConnectedTitle = snapshot.pageTitle
+                        }
+                        if (snapshot.textSnippet.length > longestSnippet.length) {
+                            longestSnippet = snapshot.textSnippet
+                        }
+                        snapshot.offers.forEach { offer ->
+                            if (accumulatedOffers.size < 28 &&
+                                seenOfferTitles.add(offer.productTitle.lowercase(Locale.ROOT))
+                            ) {
+                                accumulatedOffers.add(offer)
+                            }
                         }
                         if (bestFallback == null || snapshot.textSnippet.length > bestFallback!!.textSnippet.length) {
                             bestFallback = snapshot
@@ -418,7 +539,35 @@ class StoreWebsiteScraper {
                 Log.d(TAG, "URL $url unavailable: ${e.message}")
             }
         }
-        return bestFallback ?: StoreWebsiteSnapshot(
+
+        // 1. Check promo/offers pages AND official catalog/spesa-online URLs
+        var promoUrlsChecked = 0
+        for (url in candidateUrls) {
+            val catalogFlag = !isPromoUrl(url)
+            if (!catalogFlag) promoUrlsChecked++
+            collectFromUrl(url, isCatalogPage = catalogFlag)
+            // Keep scanning until we checked at least one promo page and have either offers or catalog base prices
+            if (accumulatedOffers.size >= 8 && (!catalogFlag || promoUrlsChecked >= 1)) break
+        }
+
+        // 2. Also query online store catalog search for specific shopping-list items to verify base prices
+        if (itemSearchUrls.isNotEmpty() && accumulatedOffers.size < 24) {
+            for (searchUrl in itemSearchUrls) {
+                collectFromUrl(searchUrl, isCatalogPage = true)
+                if (accumulatedOffers.size >= 24) break
+            }
+        }
+
+        val fallback = bestFallback
+        if (accumulatedOffers.isNotEmpty() && fallback != null) {
+            return fallback.copy(
+                sourceUrl = firstConnectedUrl ?: fallback.sourceUrl,
+                pageTitle = firstConnectedTitle ?: fallback.pageTitle,
+                offers = accumulatedOffers.toList(),
+                textSnippet = longestSnippet.ifBlank { fallback.textSnippet }
+            )
+        }
+        return fallback ?: StoreWebsiteSnapshot(
             domainKey = domainKey,
             sourceUrl = candidateUrls.first(),
             connected = false,
@@ -428,10 +577,17 @@ class StoreWebsiteScraper {
         )
     }
 
+    private fun isPromoUrl(url: String): Boolean {
+        val lower = url.lowercase(Locale.ROOT)
+        return "offert" in lower || "promoz" in lower || "volantin" in lower ||
+            "promoqui" in lower || "volantinofacile" in lower
+    }
+
     internal fun parseWebsiteHtml(
         domainKey: String,
         sourceUrl: String,
-        rawHtml: String
+        rawHtml: String,
+        defaultAsPromo: Boolean = isPromoUrl(sourceUrl)
     ): StoreWebsiteSnapshot {
         val offers = mutableListOf<ScrapedWebsiteOffer>()
         val seenTitles = mutableSetOf<String>()
@@ -443,32 +599,58 @@ class StoreWebsiteScraper {
         )
         jsonLdRegex.findAll(rawHtml).forEach { match ->
             val jsonText = match.groupValues[1].trim()
-            extractOffersFromJsonLd(jsonText, sourceUrl, offers, seenTitles)
+            extractOffersFromJsonLd(jsonText, sourceUrl, defaultAsPromo, offers, seenTitles)
         }
 
-        // 1b. Parse embedded inline JSON product/price pairs in Next.js/SPA payloads
-        val embeddedProductRegex = Regex(
-            """"(?:name|title|productName)"\s*:\s*"([^"]{4,75})"[^\{\}]{0,220}"(?:price|promoPrice|discountedPrice)"\s*:\s*"?(\d{1,3}[.,]\d{2})"?""",
+        // 1b. Parse embedded inline JSON product/price pairs in Next.js/SPA payloads (both name->price and price->name)
+        val embeddedNameFirstRegex = Regex(
+            """"(?:name|title|productName|label|titolo)"\s*:\s*"([^"]{4,80})"[^\{\}]{0,260}"(?:price|promoPrice|discountedPrice|salePrice|currentPrice|finalPrice|prezzo|offerPrice)"\s*:\s*"?(\d{1,3}(?:[.,]\d{1,2})?)"?""",
             RegexOption.IGNORE_CASE
         )
-        embeddedProductRegex.findAll(rawHtml).forEach { match ->
-            if (offers.size >= 20) return@forEach
-            val rawName = cleanHtmlText(match.groupValues[1])
-            val priceVal = match.groupValues[2].replace(",", ".").toDoubleOrNull()
-            if (rawName.length >= 4 && !isJunkUiText(rawName) &&
+        val embeddedPriceFirstRegex = Regex(
+            """"(?:price|promoPrice|discountedPrice|salePrice|currentPrice|finalPrice|prezzo|offerPrice)"\s*:\s*"?(\d{1,3}[.,]\d{1,2})"?,?\s*[^\{\}]{0,260}"(?:name|title|productName|label|titolo)"\s*:\s*"([^"]{4,80})"""",
+            RegexOption.IGNORE_CASE
+        )
+
+        fun addEmbeddedOffer(rawTitle: String, rawPriceStr: String) {
+            if (offers.size >= 28) return
+            val cleanTitle = cleanHtmlText(rawTitle)
+            val priceVal = rawPriceStr.replace(",", ".").toDoubleOrNull()
+            if (cleanTitle.length >= 4 && !isJunkUiText(cleanTitle) &&
                 priceVal != null && priceVal in 0.15..250.0 &&
-                seenTitles.add(rawName.lowercase(Locale.ROOT))
+                seenTitles.add(cleanTitle.lowercase(Locale.ROOT))
             ) {
                 offers.add(
                     ScrapedWebsiteOffer(
-                        productTitle = rawName.take(75),
+                        productTitle = cleanTitle.take(75),
                         priceEuro = priceVal,
                         priceLabel = String.format(Locale.ITALIAN, "€%.2f", priceVal),
                         regularPriceLabel = null,
-                        promoBadge = "Sito",
-                        sourceUrl = sourceUrl
+                        promoBadge = if (defaultAsPromo) "Sito" else "Listino sito",
+                        sourceUrl = sourceUrl,
+                        isPromoOffer = defaultAsPromo
                     )
                 )
+            }
+        }
+
+        embeddedNameFirstRegex.findAll(rawHtml).forEach { match ->
+            addEmbeddedOffer(match.groupValues[1], match.groupValues[2])
+        }
+        embeddedPriceFirstRegex.findAll(rawHtml).forEach { match ->
+            addEmbeddedOffer(match.groupValues[2], match.groupValues[1])
+        }
+
+        // 1c. Parse HTML microdata / data-price attributes inside product cards
+        val dataPriceRegex = Regex(
+            """(?:data-price|data-promo-price|itemprop=["']price["'][^>]*content)=["'](\d{1,3}[.,]\d{1,2})["'][^>]{0,160}>?([^<]{0,80})""",
+            RegexOption.IGNORE_CASE
+        )
+        dataPriceRegex.findAll(rawHtml).forEach { match ->
+            val rawPrice = match.groupValues[1]
+            val snippet = cleanHtmlText(match.groupValues[2])
+            if (snippet.length >= 4 && !snippet.all { it.isDigit() || it in "€., " }) {
+                addEmbeddedOffer(snippet, rawPrice)
             }
         }
 
@@ -483,58 +665,90 @@ class StoreWebsiteScraper {
         ).find(rawHtml)
         val metaDesc = metaDescMatch?.groupValues?.getOrNull(1)?.let(::cleanHtmlText).orEmpty()
 
-        // 3. Extract visible text segments containing Euro prices & promo indicators
-        val bodyWithoutScripts = rawHtml
+        // 3. Preserve alt attributes and collapse split inline price tags before stripping HTML
+        val normalizedHtml = rawHtml
             .replace(Regex("""<script\b[^>]*>.*?</script>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
             .replace(Regex("""<style\b[^>]*>.*?</style>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
+            .replace(Regex("""<img\b[^>]*alt=["']([^"']{4,85})["'][^>]*>""", RegexOption.IGNORE_CASE)) { m ->
+                "\n${m.groupValues[1]}\n"
+            }
+            .replace(Regex("""(\d{1,3})\s*(?:[.,]\s*)?<sup\b[^>]*>\s*(\d{2})\s*</sup>""", RegexOption.IGNORE_CASE), "$1,$2")
+            .replace(Regex("""(?<=\d)\s*(?:</?(?:span|sup|sub|small|strong|b|em|i)\b[^>]*>\s*)+(?=[.,])""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""(?<=[.,])\s*(?:</?(?:span|sup|sub|small|strong|b|em|i)\b[^>]*>\s*)+(?=\d{1,2})""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""(?<=€)\s*(?:</?(?:span|sup|sub|small|strong|b|em|i)\b[^>]*>\s*)+(?=\d)""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""(?<=\d)\s*(?:</?(?:span|sup|sub|small|strong|b|em|i)\b[^>]*>\s*)+(?=€)""", RegexOption.IGNORE_CASE), " ")
             .replace(Regex("""<(br|p|div|li|tr|h[1-6]|article|section)[^>]*>""", RegexOption.IGNORE_CASE), "\n")
             .replace(Regex("""<[^>]+>"""), " ")
 
-        val lines = decodeHtmlEntities(bodyWithoutScripts)
+        val lines = decodeHtmlEntities(normalizedHtml)
             .lineSequence()
             .map { it.replace(Regex("""\s+"""), " ").trim() }
-            .filter { it.length in 4..160 }
+            .filter { it.length in 2..160 }
             .toList()
 
-        val euroPriceRegex = Regex("""(?:€\s*(\d{1,3}[.,]\d{2})|(\d{1,3}[.,]\d{2})\s*€)""")
+        val euroPriceRegex = Regex("""(?:(?:€|EUR)\s*(\d{1,3}[.,]\d{1,2})|(\d{1,3}[.,]\d{1,2})\s*(?:€|EUR))""", RegexOption.IGNORE_CASE)
         val badgeRegex = Regex("""(-\s?\d{1,2}\s?%|\b[23]x[12]\b|sottocosto|volantino|offerta|sconto)""", RegexOption.IGNORE_CASE)
 
         for (i in lines.indices) {
-            if (offers.size >= 20) break
+            if (offers.size >= 28) break
             val line = lines[i]
-            val priceMatch = euroPriceRegex.find(line) ?: continue
-            val rawPrice = (priceMatch.groupValues[1].ifBlank { priceMatch.groupValues[2] })
-                .replace(",", ".")
-            val priceVal = rawPrice.toDoubleOrNull()?.takeIf { it in 0.15..180.0 } ?: continue
+            val priceMatches = euroPriceRegex.findAll(line).toList()
+            if (priceMatches.isEmpty()) continue
+            val parsedPrices = priceMatches.mapNotNull { m ->
+                (m.groupValues[1].ifBlank { m.groupValues[2] })
+                    .replace(",", ".")
+                    .toDoubleOrNull()
+                    ?.takeIf { it in 0.15..180.0 }
+            }
+            if (parsedPrices.isEmpty()) continue
+            val priceVal = parsedPrices.min()
+            val regularVal = parsedPrices.max().takeIf { it > priceVal + 0.05 }
             val priceLabel = String.format(Locale.ITALIAN, "€%.2f", priceVal)
+            val regularPriceLabel = regularVal?.let { String.format(Locale.ITALIAN, "€%.2f", it) }
 
-            val candidateTitle = line
+            val sameLineTitle = line
                 .replace(euroPriceRegex, "")
                 .replace(badgeRegex, "")
                 .trim(' ', '-', '•', '|', ':', ',')
-                .ifBlank {
-                    lines.getOrNull(i - 1)
-                        ?.takeIf { !euroPriceRegex.containsMatchIn(it) && it.length in 4..70 }
-                        .orEmpty()
+                .takeIf { it.length >= 4 && !isJunkUiText(it) && !it.all { ch -> ch.isDigit() || ch in "., " } }
+
+            val candidateTitle = (sameLineTitle ?: run {
+                val lookBack = (1..3).firstNotNullOfOrNull { offset ->
+                    lines.getOrNull(i - offset)?.takeIf { prev ->
+                        prev.length in 4..75 &&
+                            !euroPriceRegex.containsMatchIn(prev) &&
+                            !badgeRegex.matches(prev.trim()) &&
+                            !isJunkUiText(prev)
+                    }
                 }
+                lookBack ?: lines.getOrNull(i + 1)?.takeIf { next ->
+                    next.length in 4..75 &&
+                        !euroPriceRegex.containsMatchIn(next) &&
+                        !badgeRegex.matches(next.trim()) &&
+                        !isJunkUiText(next)
+                }.orEmpty()
+            })
                 .take(75)
                 .trim()
 
             if (candidateTitle.length < 4 || isJunkUiText(candidateTitle)) continue
             if (!seenTitles.add(candidateTitle.lowercase(Locale.ROOT))) continue
 
-            val badge = badgeRegex.find(line)?.value?.uppercase(Locale.ROOT)
+            val explicitBadge = badgeRegex.find(line)?.value?.uppercase(Locale.ROOT)
                 ?: lines.getOrNull(i - 1)?.let { badgeRegex.find(it)?.value?.uppercase(Locale.ROOT) }
-                ?: "Sito"
+                ?: lines.getOrNull(i + 1)?.let { badgeRegex.find(it)?.value?.uppercase(Locale.ROOT) }
+            val isPromo = explicitBadge != null || regularPriceLabel != null || defaultAsPromo
+            val finalBadge = explicitBadge ?: if (isPromo) "Sito" else "Listino sito"
 
             offers.add(
                 ScrapedWebsiteOffer(
                     productTitle = candidateTitle,
                     priceEuro = priceVal,
                     priceLabel = priceLabel,
-                    regularPriceLabel = null,
-                    promoBadge = badge,
-                    sourceUrl = sourceUrl
+                    regularPriceLabel = regularPriceLabel,
+                    promoBadge = finalBadge,
+                    sourceUrl = sourceUrl,
+                    isPromoOffer = isPromo
                 )
             )
         }
@@ -561,6 +775,7 @@ class StoreWebsiteScraper {
     private fun extractOffersFromJsonLd(
         jsonText: String,
         sourceUrl: String,
+        defaultAsPromo: Boolean,
         out: MutableList<ScrapedWebsiteOffer>,
         seenTitles: MutableSet<String>
     ) {
@@ -570,10 +785,10 @@ class StoreWebsiteScraper {
             if (trimmed.startsWith("[")) {
                 val arr = JSONArray(trimmed)
                 for (i in 0 until arr.length()) {
-                    arr.optJSONObject(i)?.let { inspectJsonLdObject(it, sourceUrl, out, seenTitles) }
+                    arr.optJSONObject(i)?.let { inspectJsonLdObject(it, sourceUrl, defaultAsPromo, out, seenTitles) }
                 }
             } else if (trimmed.startsWith("{")) {
-                inspectJsonLdObject(JSONObject(trimmed), sourceUrl, out, seenTitles)
+                inspectJsonLdObject(JSONObject(trimmed), sourceUrl, defaultAsPromo, out, seenTitles)
             }
         }
     }
@@ -581,10 +796,11 @@ class StoreWebsiteScraper {
     private fun inspectJsonLdObject(
         obj: JSONObject,
         sourceUrl: String,
+        defaultAsPromo: Boolean,
         out: MutableList<ScrapedWebsiteOffer>,
         seenTitles: MutableSet<String>
     ) {
-        if (out.size >= 20) return
+        if (out.size >= 28) return
         val type = obj.optString("@type", "").lowercase(Locale.ROOT)
         if ("product" in type) {
             val name = obj.optString("name", "").trim().take(80)
@@ -594,9 +810,15 @@ class StoreWebsiteScraper {
                 is JSONArray -> offersVal.optJSONObject(0)
                 else -> null
             }
-            val priceNum = offerObj?.optString("price", "")
-                ?.replace(",", ".")
-                ?.toDoubleOrNull()
+            val priceSpec = offerObj?.optJSONObject("priceSpecification")
+            val rawPriceStr = listOf(
+                offerObj?.optString("price", "").orEmpty(),
+                offerObj?.optString("lowPrice", "").orEmpty(),
+                priceSpec?.optString("price", "").orEmpty()
+            ).firstOrNull { it.isNotBlank() && it != "null" }.orEmpty()
+            val priceNum = rawPriceStr
+                .replace(",", ".")
+                .toDoubleOrNull()
                 ?.takeIf { it in 0.15..250.0 }
             if (name.length >= 3 && priceNum != null && seenTitles.add(name.lowercase(Locale.ROOT))) {
                 out.add(
@@ -605,22 +827,23 @@ class StoreWebsiteScraper {
                         priceEuro = priceNum,
                         priceLabel = String.format(Locale.ITALIAN, "€%.2f", priceNum),
                         regularPriceLabel = null,
-                        promoBadge = "Sito",
-                        sourceUrl = sourceUrl
+                        promoBadge = if (defaultAsPromo) "Sito" else "Listino sito",
+                        sourceUrl = sourceUrl,
+                        isPromoOffer = defaultAsPromo
                     )
                 )
             }
         }
         obj.optJSONArray("@graph")?.let { graph ->
             for (i in 0 until graph.length()) {
-                graph.optJSONObject(i)?.let { inspectJsonLdObject(it, sourceUrl, out, seenTitles) }
+                graph.optJSONObject(i)?.let { inspectJsonLdObject(it, sourceUrl, defaultAsPromo, out, seenTitles) }
             }
         }
         obj.optJSONArray("itemListElement")?.let { list ->
             for (i in 0 until list.length()) {
                 val el = list.optJSONObject(i) ?: continue
-                el.optJSONObject("item")?.let { inspectJsonLdObject(it, sourceUrl, out, seenTitles) }
-                inspectJsonLdObject(el, sourceUrl, out, seenTitles)
+                el.optJSONObject("item")?.let { inspectJsonLdObject(it, sourceUrl, defaultAsPromo, out, seenTitles) }
+                inspectJsonLdObject(el, sourceUrl, defaultAsPromo, out, seenTitles)
             }
         }
     }
@@ -629,7 +852,8 @@ class StoreWebsiteScraper {
         val lower = text.lowercase(Locale.ROOT)
         return "cookie" in lower || "privacy" in lower || "javascript" in lower ||
             "accedi" in lower || "registrati" in lower || "carrello" == lower ||
-            "spedizione" in lower && text.length < 22
+            ("spedizione" in lower && text.length < 22) ||
+            ("scopri di più" == lower) || ("vai al volantino" == lower)
     }
 
     private fun cleanHtmlText(raw: String): String =

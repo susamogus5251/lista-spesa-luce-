@@ -464,9 +464,17 @@ fun NearbyOffersScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             item(key = "offers_live_note") {
+                                val websitePromosCount = filtered.count { it.isFromStoreWebsite && it.promoPriceLabel != "Online" }
+                                val storesCount = filtered.map { it.store.osmId }.distinct().size
+                                val offersBannerText = if (websitePromosCount > 0) {
+                                    "Webcrawler: $websitePromosCount offerte lette dai siti ufficiali • ${filtered.size} promozioni su $storesCount negozi entro ${StoreRadiusOptions.formatKm(searchRadiusMeters)}."
+                                } else {
+                                    "Offerte dai siti dei negozi e volantini su $storesCount negozi entro ${StoreRadiusOptions.formatKm(searchRadiusMeters)}."
+                                }
                                 Surface(
                                     color = MaterialTheme.colorScheme.surfaceContainer,
-                                    shape = RoundedCornerShape(14.dp)
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.testTag("offers_crawler_banner")
                                 ) {
                                     Row(
                                         modifier = Modifier
@@ -482,7 +490,7 @@ fun NearbyOffersScreen(
                                         )
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(
-                                            text = "Offerte dai siti ufficiali dei negozi e per insegna entro ${StoreRadiusOptions.formatKm(searchRadiusMeters)}.",
+                                            text = offersBannerText,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )

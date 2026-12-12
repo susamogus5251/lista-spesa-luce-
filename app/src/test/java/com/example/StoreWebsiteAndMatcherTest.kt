@@ -260,4 +260,109 @@ class StoreWebsiteAndMatcherTest {
         assertEquals(25, matched.size)
         assertTrue(matched.all { (it.estimatedCostMinEuro ?: 0.0) > 0.0 && (it.estimatedCostMaxEuro ?: 0.0) >= (it.estimatedCostMinEuro ?: 0.0) })
     }
+
+    @Test
+    fun parseWebsiteHtml_extractsSplitTagPricesAndDistinguishesBaseCatalogVsPromo() {
+        val catalogHtml = """
+            <html>
+              <head><title>Spesa Online Esselunga</title></head>
+              <body>
+                <div class="product">
+                  <img alt="Mela Golden Val Venosta 1kg" src="/mela.jpg" />
+                  <div class="price"><span>1</span><span>,</span><span>89</span> <span>€</span></div>
+                </div>
+                <script>
+                  window.__DATA__ = {"productName":"Passata di Pomodoro 700g","currentPrice":"1.19"};
+                </script>
+              </body>
+            </html>
+        """.trimIndent()
+
+        val catalogSnap = StoreWebsiteScraper().parseWebsiteHtml(
+            domainKey = "esselunga",
+            sourceUrl = "https://spesaonline.esselunga.it/commerce/nav/superstore/store/home",
+            rawHtml = catalogHtml,
+            defaultAsPromo = false
+        )
+        assertTrue(catalogSnap.connected)
+        val apple = catalogSnap.offers.firstOrNull { it.productTitle.contains("Mela Golden") }
+        assertNotNull(apple)
+        assertEquals(1.89, apple?.priceEuro ?: 0.0, 0.001)
+        assertFalse(apple?.isPromoOffer ?: true)
+
+        val passata = catalogSnap.offers.firstOrNull { it.productTitle.contains("Passata di Pomodoro") }
+        assertNotNull(passata)
+        assertEquals(1.19, passata?.priceEuro ?: 0.0, 0.001)
+        assertFalse(passata?.isPromoOffer ?: true)
+    }
+
+    @Test
+    fun matcher_matchesItalianPluralsToBaseCatalogAndDifferentiatesChainPrices() {
+        val repo = StoreOffersMatcherRepository()
+        val esselunga = storeSample(osmId = "node_ess", name = "Esselunga Voghera", brand = "Esselunga")
+        val carrefour = storeSample(osmId = "node_car", name = "Carrefour Express", brand = "Carrefour")
+        val eurospin = storeSample(osmId = "node_eur", name = "Eurospin Montebello", brand = "Eurospin")
+
+        val items = listOf(
+            ShoppingItem(
+                id = "i1",
+                familyId = "f1",
+                name = "Mele",
+                quantity = 1,
+                unit = "kg",
+                category = GroceryCategory.ORTOFRUTTA.label,
+                addedByProfileId = "p1",
+                addedByName = "Luca"
+            ),
+            ShoppingItem(
+                id = "i2",
+                familyId = "f1",
+                name = "Olio Extra Vergine",
+                quantity = 1,
+                unit = "L",
+                category = GroceryCategory.DISPENSA.label,
+                addedByProfileId = "p1",
+                addedByName = "Luca"
+            )
+        )
+
+        val esselungaSnap = StoreWebsiteSnapshot(
+            domainKey = "esselunga",
+            sourceUrl = "https://spesaonline.esselunga.it/",
+            connected = true,
+            pageTitle = "Spesa Online Esselunga",
+            offers = listOf(
+                ScrapedWebsiteOffer(
+                    productTitle = "Mela Golden 1kg",
+                    priceEuro = 1.79,
+                    priceLabel = "€1,79",
+                    regularPriceLabel = null,
+                    promoBadge = "Listino sito",
+                    sourceUrl = "https://spesaonline.esselunga.it/",
+                    isPromoOffer = false
+                )
+            ),
+            textSnippet = "Mela Golden 1kg €1,79"
+        )
+
+        val groups = repo.buildWebsiteBackedStoreGroups(
+            stores = listOf(esselunga, carrefour, eurospin),
+            pendingItems = items,
+            scrapedByDomain = mapOf("esselunga" to esselungaSnap)
+        )
+
+        val essGroup = groups.first { it.store.osmId == "node_ess" }
+        val meleMatched = essGroup.matchedProducts.first { it.itemName == "Mele" }
+        assertTrue(meleMatched.isVerifiedFromWebsite)
+        assertFalse(meleMatched.hasOffer)
+        assertEquals(1.79, meleMatched.estimatedPriceEuro ?: 0.0, 0.001)
+        assertTrue(meleMatched.offerDetails.orEmpty().contains("Prezzo base dal sito"))
+
+        val carGroup = groups.first { it.store.osmId == "node_car" }
+        val eurGroup = groups.first { it.store.osmId == "node_eur" }
+        val carOilPrice = carGroup.matchedProducts.first { it.itemName == "Olio Extra Vergine" }.estimatedPriceEuro!!
+        val eurOilPrice = eurGroup.matchedProducts.first { it.itemName == "Olio Extra Vergine" }.estimatedPriceEuro!!
+        assertTrue("Eurospin oil ($eurOilPrice) should be cheaper than Carrefour ($carOilPrice)", eurOilPrice < carOilPrice)
+        assertTrue(StoreWebsiteResolver.resolveItemSearchUrls(carrefour, listOf("Latte Intero")).any { it.contains("carrefour.it/ricerca") })
+    }
 }

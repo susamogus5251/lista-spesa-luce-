@@ -476,9 +476,23 @@ fun NearbyStoresScreen(
                         }
 
                         item(key = "offers_disclaimer") {
+                            val connectedSites = groups.count { it.scrapedFromWebsite }
+                            val verifiedItemsCount = groups.sumOf { g ->
+                                g.matchedProducts.count { it.isVerifiedFromWebsite }
+                            }
+                            val promoItemsCount = groups.sumOf { g ->
+                                g.matchedProducts.count { it.isVerifiedFromWebsite && it.hasOffer }
+                            }
+                            val baseItemsCount = (verifiedItemsCount - promoItemsCount).coerceAtLeast(0)
+                            val crawlerStatusText = if (connectedSites > 0) {
+                                "Webcrawler: $connectedSites/${groups.size} siti consultati • $promoItemsCount offerte e $baseItemsCount prezzi base dai siti (altri su listino insegna)."
+                            } else {
+                                "Prezzi calcolati per fascia insegna • tocca l'icona globo su ogni negozio per aprire volantino e listino online."
+                            }
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceContainer,
-                                shape = RoundedCornerShape(14.dp)
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.testTag("crawler_status_banner")
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -494,7 +508,7 @@ fun NearbyStoresScreen(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "Prezzi e offerte vengono recuperati dai siti dei negozi (quando disponibili) o stimati per insegna.",
+                                        text = crawlerStatusText,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -840,7 +854,7 @@ private fun MatchedProductRow(product: StoreMatchedProduct) {
                         shape = RoundedCornerShape(6.dp)
                     ) {
                         Text(
-                            text = "Dal sito",
+                            text = if (product.hasOffer) "Dal sito" else "Listino sito",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                             fontWeight = FontWeight.Bold,

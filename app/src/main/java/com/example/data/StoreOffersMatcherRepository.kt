@@ -205,9 +205,10 @@ class StoreOffersMatcherRepository(
             }
         }
 
-        // Automatically connect to store websites in parallel to fetch live prices & offers
+        // Automatically connect to store websites in parallel to fetch promo offers & base catalog prices
+        val itemQueries = pendingItems.map { it.name.trim() }.filter { it.isNotBlank() }.distinct().take(4)
         val scrapedByDomain = runCatching {
-            websiteScraper.fetchOffersForStores(candidateStores)
+            websiteScraper.fetchOffersForStores(candidateStores, itemQueries)
         }.getOrDefault(emptyMap())
 
         val groups = if (isFirebaseReady()) {
@@ -357,11 +358,20 @@ class StoreOffersMatcherRepository(
                 val reqQty = prodObj.optString("requestedQuantity", "1 pz")
                 val dept = prodObj.optString("department", store.shopTypeLabel)
                 val scrapedOffer = findMatchingScrapedOffer(itemName, snap)
-                val hasOffer = scrapedOffer != null || prodObj.optBoolean("hasOffer", false)
-                val offerBadge = scrapedOffer?.promoBadge?.takeIf { it.isNotBlank() }
-                    ?: prodObj.optString("offerBadge", "").takeIf { it.isNotBlank() && it != "null" }
-                val offerDetails = scrapedOffer?.productTitle
-                    ?: prodObj.optString("offerDetails", "").takeIf { it.isNotBlank() && it != "null" }
+                val hasOffer = (scrapedOffer?.isPromoOffer == true) ||
+                    (scrapedOffer == null && prodObj.optBoolean("hasOffer", false))
+                val offerBadge = when {
+                    scrapedOffer?.isPromoOffer == true -> scrapedOffer.promoBadge?.takeIf { it.isNotBlank() } ?: "Offerta"
+                    scrapedOffer != null -> null
+                    hasOffer -> prodObj.optString("offerBadge", "").takeIf { it.isNotBlank() && it != "null" } ?: "Offerta"
+                    else -> null
+                }
+                val offerDetails = when {
+                    scrapedOffer?.isPromoOffer == true -> scrapedOffer.productTitle
+                    scrapedOffer != null -> "Prezzo base dal sito: ${scrapedOffer.productTitle}"
+                    hasOffer -> prodObj.optString("offerDetails", "").takeIf { it.isNotBlank() && it != "null" }
+                    else -> null
+                }
                 val estPrice = scrapedOffer?.priceEuro
                     ?: prodObj.optDouble("estimatedPriceEuro", Double.NaN)
                         .takeIf { !it.isNaN() && it > 0.0 && it < 5000.0 }
@@ -373,8 +383,8 @@ class StoreOffersMatcherRepository(
                         requestedQuantity = reqQty,
                         department = dept,
                         hasOffer = hasOffer,
-                        offerBadge = if (hasOffer) (offerBadge ?: "Offerta") else null,
-                        offerDetails = if (hasOffer) offerDetails else null,
+                        offerBadge = offerBadge,
+                        offerDetails = offerDetails,
                         estimatedPriceEuro = estPrice,
                         sourceUrl = scrapedOffer?.sourceUrl ?: storeSiteUrl,
                         isVerifiedFromWebsite = scrapedOffer != null
@@ -445,14 +455,19 @@ class StoreOffersMatcherRepository(
             val matchedProducts = compatibleItems.map { item ->
                 val scrapedOffer = findMatchingScrapedOffer(item.name, snap)
                 val estimatedPrice = scrapedOffer?.priceEuro ?: estimateItemPriceEuro(item, store)
-                val hasOffer = scrapedOffer != null
+                val hasOffer = scrapedOffer?.isPromoOffer == true
+                val details = when {
+                    scrapedOffer == null -> null
+                    scrapedOffer.isPromoOffer -> scrapedOffer.productTitle
+                    else -> "Prezzo base dal sito: ${scrapedOffer.productTitle}"
+                }
                 StoreMatchedProduct(
                     itemName = item.name,
                     requestedQuantity = "${item.quantity} ${item.unit}",
                     department = item.category.ifBlank { store.shopTypeLabel },
                     hasOffer = hasOffer,
-                    offerBadge = scrapedOffer?.promoBadge ?: if (hasOffer) "Dal sito" else null,
-                    offerDetails = scrapedOffer?.productTitle,
+                    offerBadge = if (hasOffer) (scrapedOffer.promoBadge ?: "Dal sito") else null,
+                    offerDetails = details,
                     estimatedPriceEuro = estimatedPrice,
                     sourceUrl = scrapedOffer?.sourceUrl ?: storeSiteUrl,
                     isVerifiedFromWebsite = scrapedOffer != null
@@ -466,27 +481,36 @@ class StoreOffersMatcherRepository(
 
             val itemSum = matchedProducts.mapNotNull { it.estimatedPriceEuro }.sum()
             val verifiedCount = matchedProducts.count { it.isVerifiedFromWebsite }
+            val promoHits = matchedProducts.count { it.isVerifiedFromWebsite && it.hasOffer }
+            val basePriceHits = matchedProducts.count { it.isVerifiedFromWebsite && !it.hasOffer }
             val minEuro = (itemSum * 0.92).coerceAtLeast(0.50)
             val maxEuro = (itemSum * 1.10).coerceAtLeast(minEuro)
 
             val summaryNote = when {
-                snap?.connected == true && snap.offers.isNotEmpty() ->
-                    "Collegato al sito del negozio: rilevate ${snap.offers.size} offerte/prezzi online."
+                snap?.connected == true && snap.offers.isNotEmpty() -> {
+                    val webPromoCount = snap.offers.count { it.isPromoOffer }
+                    val webBaseCount = snap.offers.count { !it.isPromoOffer }
+                    "Sito online collegato: $webPromoCount offerte e $webBaseCount prezzi base rilevati."
+                }
                 snap?.connected == true && storeSiteUrl != null ->
-                    "Collegato al sito ufficiale ($storeSiteUrl); prezzi stimati per fascia ${store.brand}."
+                    "Collegato al sito ufficiale ($storeSiteUrl); prezzi stimati su listino ${store.brand}."
                 storeSiteUrl != null ->
-                    "Assortimento ${store.shopTypeLabel} • sito disponibile per verificare il volantino."
+                    "Assortimento ${store.shopTypeLabel} • sito disponibile per verificare listino e volantino."
                 else ->
                     "Assortimento ${store.shopTypeLabel} • stima indicativa su insegna ${store.brand}."
             }
 
             val costNote = when {
-                verifiedCount > 0 ->
-                    "$verifiedCount ${if (verifiedCount == 1) "articolo abbinato" else "articoli abbinati"} direttamente dal sito web; altri stimati su insegna."
+                promoHits > 0 && basePriceHits > 0 ->
+                    "$promoHits in offerta e $basePriceHits prezzi base dal sito; altri stimati su ${store.brand}."
+                promoHits > 0 ->
+                    "$promoHits ${if (promoHits == 1) "articolo in offerta" else "articoli in offerta"} dal sito web; altri su ${store.brand}."
+                basePriceHits > 0 ->
+                    "$basePriceHits ${if (basePriceHits == 1) "prezzo base verificato" else "prezzi base verificati"} dal sito; altri su ${store.brand}."
                 snap?.connected == true ->
-                    "Stima indicativa basata su quantità e listino medio ${store.brand}."
+                    "Sito consultato • stima basata su quantità e listino medio ${store.brand}."
                 else ->
-                    "Stima indicativa per ${matchedProducts.size} ${if (matchedProducts.size == 1) "articolo" else "articoli"}."
+                    "Stima indicativa per ${matchedProducts.size} ${if (matchedProducts.size == 1) "articolo" else "articoli"} (${store.brand})."
             }
 
             StoreProductGroup(
@@ -588,9 +612,10 @@ class StoreOffersMatcherRepository(
             }
         }
 
-        // Automatically connect to each store's website to extract real offers & prices
+        // Automatically connect to each store's website to extract real offers & base catalog prices
+        val itemQueries = pendingItems.map { it.name.trim() }.filter { it.isNotBlank() }.distinct().take(4)
         val scrapedByDomain = runCatching {
-            websiteScraper.fetchOffersForStores(candidateStores)
+            websiteScraper.fetchOffersForStores(candidateStores, itemQueries)
         }.getOrDefault(emptyMap())
 
         val directWebsitePromos = buildDirectWebsitePromotions(candidateStores, pendingItems, scrapedByDomain)
@@ -774,8 +799,10 @@ class StoreOffersMatcherRepository(
             if (!snap.connected || snap.offers.isEmpty()) continue
             if (!usedDomainOffers.add(domainKey)) continue
 
-            // Prioritize offers matching the user's shopping list first
-            val orderedOffers = snap.offers.sortedByDescending { offer ->
+            // Prioritize promo offers matching the user's shopping list first
+            val promoCandidates = snap.offers.filter { it.isPromoOffer }
+                .ifEmpty { snap.offers }
+            val orderedOffers = promoCandidates.sortedByDescending { offer ->
                 listLower.any { itemQuery -> matchesQueryTokens(itemQuery, offer.productTitle) }
             }.take(4)
 
@@ -849,21 +876,54 @@ class StoreOffersMatcherRepository(
     ): ScrapedWebsiteOffer? {
         if (snapshot == null || !snapshot.connected || snapshot.offers.isEmpty()) return null
         val query = itemName.trim().lowercase(Locale.ROOT)
-        return snapshot.offers.firstOrNull { offer ->
+        val matching = snapshot.offers.filter { offer ->
             matchesQueryTokens(query, offer.productTitle)
         }
+        if (matching.isEmpty()) return null
+        return matching.sortedWith(
+            compareByDescending<ScrapedWebsiteOffer> { it.isPromoOffer }
+                .thenBy { it.priceEuro ?: Double.MAX_VALUE }
+        ).firstOrNull()
+    }
+
+    private fun normalizeItalianText(input: String): String =
+        input.lowercase(Locale.ROOT)
+            .replace("à", "a")
+            .replace("è", "e")
+            .replace("é", "e")
+            .replace("ì", "i")
+            .replace("ò", "o")
+            .replace("ù", "u")
+
+    private fun stemItalianToken(token: String): String {
+        val clean = normalizeItalianText(token).replace(Regex("[^a-z0-9]"), "")
+        return if (clean.length >= 4 && clean.last() in "aeio") clean.dropLast(1) else clean
     }
 
     private fun matchesQueryTokens(itemNameLower: String, productTitle: String): Boolean {
-        val titleLower = productTitle.lowercase(Locale.ROOT)
-        if (itemNameLower.length >= 3 && itemNameLower in titleLower) return true
-        val tokens = itemNameLower
+        val normalizedQuery = normalizeItalianText(itemNameLower).trim()
+        val normalizedTitle = normalizeItalianText(productTitle)
+        if (normalizedQuery.length >= 3 && normalizedQuery in normalizedTitle) return true
+
+        val queryStems = normalizedQuery
             .split(Regex("[\\s,./-]+"))
-            .map { it.trim() }
+            .map(::stemItalianToken)
             .filter { it.length >= 3 && it !in STOP_WORDS }
-        if (tokens.isEmpty()) return false
-        return tokens.all { token -> token in titleLower } ||
-            (tokens.size >= 2 && tokens.count { it in titleLower } >= 2)
+        if (queryStems.isEmpty()) return false
+
+        val titleStems = normalizedTitle
+            .split(Regex("[\\s,./-]+"))
+            .map(::stemItalianToken)
+            .filter { it.length >= 3 }
+
+        fun matchesStem(stem: String): Boolean =
+            stem in normalizedTitle || titleStems.any { tStem ->
+                tStem == stem ||
+                    (stem.length >= 4 && (tStem.startsWith(stem) || stem.startsWith(tStem)))
+            }
+
+        return queryStems.all(::matchesStem) ||
+            (queryStems.size >= 2 && queryStems.count(::matchesStem) >= 2)
     }
 
     private fun isItemAvailableInStore(item: ShoppingItem, store: NearbyPlace): Boolean {
@@ -897,31 +957,95 @@ class StoreOffersMatcherRepository(
         }
     }
 
-    private fun estimateItemPriceEuro(item: ShoppingItem, store: NearbyPlace): Double {
+    private fun chainPriceFactor(store: NearbyPlace): Double {
         val brandLower = "${store.brand} ${store.name}".lowercase(Locale.ROOT)
-        val isDiscount = listOf("lidl", "eurospin", "aldi", "md", "penny", "todis", "dpi", "in's", "ins mercato", "ekom")
-            .any { it in brandLower }
-        val baseUnitPrice = when (GroceryCategory.fromRaw(item.category)) {
-            GroceryCategory.CARNE_PESCE -> 5.40
-            GroceryCategory.CASA_IGIENE -> 3.30
-            GroceryCategory.LATTICINI -> 2.40
-            GroceryCategory.ORTOFRUTTA -> 2.20
-            GroceryCategory.PANETTERIA -> 2.10
-            GroceryCategory.BEVANDE -> 1.95
-            GroceryCategory.DISPENSA -> 2.15
-            GroceryCategory.ALTRO -> 2.50
+        return when {
+            "eurospin" in brandLower || "aldi" in brandLower -> 0.78
+            "lidl" in brandLower || "dpiù" in brandLower || "dpiu" in brandLower ||
+                "d-più" in brandLower || "in's" in brandLower || "ins mercato" in brandLower -> 0.81
+            Regex("\\bmd\\b").containsMatchIn(brandLower) || "penny" in brandLower ||
+                "todis" in brandLower || "ekom" in brandLower -> 0.85
+            "esselunga" in brandLower || "iperal" in brandLower ||
+                "famila" in brandLower || "galassia" in brandLower -> 0.92
+            "iper" in brandLower || "bennet" in brandLower ||
+                "tigros" in brandLower || "gigante" in brandLower -> 0.95
+            "coop" in brandLower || "conad" in brandLower ||
+                "despar" in brandLower || "eurospar" in brandLower ||
+                "interspar" in brandLower || "gulliver" in brandLower -> 1.00
+            "unes" in brandLower || Regex("\\bu2\\b").containsMatchIn(brandLower) ||
+                "basko" in brandLower || "oasi" in brandLower || "tigre" in brandLower ||
+                "sigma" in brandLower || "decò" in brandLower || "deco" in brandLower -> 1.03
+            "carrefour" in brandLower || "pam" in brandLower ||
+                "panorama" in brandLower || "crai" in brandLower -> 1.06
+            "naturasi" in brandLower || "natura sì" in brandLower -> 1.24
+            store.shopType in setOf("butcher", "seafood", "bakery", "greengrocer") -> 1.14
+            store.shopType == "convenience" -> 1.10
+            else -> {
+                val hashOffset = ((store.brand.ifBlank { store.name }.hashCode() and 0x7FFFFFFF) % 9) - 4
+                (1.00 + hashOffset * 0.015).coerceIn(0.94, 1.07)
+            }
         }
-        val brandFactor = when {
-            isDiscount -> 0.82
-            store.shopType in setOf("butcher", "seafood", "bakery") -> 1.15
-            else -> 1.0
+    }
+
+    private fun estimateBaseUnitPriceEuro(item: ShoppingItem): Double {
+        val nameLower = normalizeItalianText(item.name)
+        return when {
+            "olio" in nameLower && ("semi" in nameLower || "girasole" in nameLower) -> 2.55
+            "olio" in nameLower -> 7.90
+            "caffe" in nameLower -> 4.65
+            "parmigian" in nameLower || "grana" in nameLower -> 4.90
+            "salmone" in nameLower -> 5.90
+            "pesce" in nameLower || "orata" in nameLower || "branzino" in nameLower || "gamber" in nameLower -> 6.40
+            "manzo" in nameLower || "bistecc" in nameLower || "vitello" in nameLower -> 6.80
+            "prosciutto" in nameLower || "bresaola" in nameLower -> 3.80
+            "pollo" in nameLower || "tacchino" in nameLower -> 4.40
+            "tonno" in nameLower -> 3.45
+            "detersiv" in nameLower -> 4.25
+            "ammorbidente" in nameLower -> 3.15
+            "carta" in nameLower || "scottex" in nameLower -> 3.60
+            "shampoo" in nameLower || "bagnoschiuma" in nameLower -> 2.75
+            "vino" in nameLower -> 4.80
+            "acqua" in nameLower -> 0.55
+            "birra" in nameLower -> 1.65
+            "succo" in nameLower || "spremuta" in nameLower -> 1.95
+            "latte" in nameLower -> 1.45
+            "uova" in nameLower -> 2.35
+            "burro" in nameLower -> 2.45
+            "mozzarell" in nameLower -> 1.85
+            "yogurt" in nameLower -> 1.75
+            "pane" in nameLower -> 2.35
+            "farina" in nameLower -> 1.05
+            "zucchero" in nameLower -> 1.35
+            "pasta" in nameLower -> 1.15
+            "riso" in nameLower -> 2.30
+            "passata" in nameLower || "polpa" in nameLower -> 1.25
+            "biscott" in nameLower || "fette" in nameLower -> 2.20
+            "pomodor" in nameLower -> 2.45
+            "patat" in nameLower -> 1.65
+            "insalat" in nameLower -> 1.45
+            "mel" in nameLower || "per" in nameLower || "banan" in nameLower || "aranc" in nameLower -> 1.95
+            else -> when (GroceryCategory.fromRaw(item.category)) {
+                GroceryCategory.CARNE_PESCE -> 5.40
+                GroceryCategory.CASA_IGIENE -> 3.30
+                GroceryCategory.LATTICINI -> 2.30
+                GroceryCategory.ORTOFRUTTA -> 2.10
+                GroceryCategory.PANETTERIA -> 2.15
+                GroceryCategory.BEVANDE -> 1.85
+                GroceryCategory.DISPENSA -> 2.05
+                GroceryCategory.ALTRO -> 2.45
+            }
         }
+    }
+
+    private fun estimateItemPriceEuro(item: ShoppingItem, store: NearbyPlace): Double {
+        val baseUnitPrice = estimateBaseUnitPriceEuro(item)
+        val brandFactor = chainPriceFactor(store)
         val qtyMultiplier = when (item.unit.lowercase(Locale.ROOT)) {
             "g", "ml" -> (item.quantity.coerceAtLeast(100L) / 500.0).coerceIn(0.5, 4.0)
             else -> item.quantity.coerceIn(1L, 8L).toDouble()
         }
         val raw = baseUnitPrice * brandFactor * qtyMultiplier
-        return (Math.round(raw * 100.0) / 100.0).coerceIn(0.49, 120.0)
+        return (Math.round(raw * 100.0) / 100.0).coerceIn(0.45, 120.0)
     }
 
     private fun inferCategoryFromTitle(title: String): String {
@@ -944,13 +1068,11 @@ class StoreOffersMatcherRepository(
     }
 
     private fun estimateFallbackCost(store: NearbyPlace, itemCount: Int): Pair<Double, Double> {
-        val brandLower = "${store.brand} ${store.name}".lowercase(Locale.ROOT)
+        val factor = chainPriceFactor(store)
         val unitBase = when {
-            "lidl" in brandLower || "eurospin" in brandLower || "aldi" in brandLower ||
-                "md" in brandLower || "penny" in brandLower || "todis" in brandLower -> 2.15
-            store.shopType in setOf("bakery", "greengrocer") -> 2.60
-            store.shopType in setOf("butcher", "seafood") -> 5.80
-            else -> 2.85
+            store.shopType in setOf("butcher", "seafood") -> 5.20 * factor
+            store.shopType in setOf("bakery", "greengrocer") -> 2.30 * factor
+            else -> 2.65 * factor
         }
         val mid = (itemCount.coerceAtLeast(1) * unitBase)
         return (mid * 0.88) to (mid * 1.15)
