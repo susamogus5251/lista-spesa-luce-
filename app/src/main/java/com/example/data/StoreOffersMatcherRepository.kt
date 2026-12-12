@@ -30,8 +30,8 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "StoreOffersMatcher"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val PRIMARY_TIMEOUT_MS = 15_000L
+private const val FALLBACK_TIMEOUT_MS = 20_000L
 private const val MATCH_CACHE_TTL_MS = 10 * 60 * 1000L
 private const val PROMOS_CACHE_TTL_MS = 15 * 60 * 1000L
 

@@ -69,6 +69,9 @@ import androidx.compose.ui.unit.sp
 import com.example.model.LocationState
 import com.example.model.StoreProductGroup
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -88,11 +91,11 @@ import kotlin.math.sinh
 import kotlin.math.tan
 
 private object OsmTileCache {
-    private val cache = LruCache<String, ImageBitmap>(72)
+    private val cache = LruCache<String, ImageBitmap>(96)
     private val failedTiles = ConcurrentHashMap<String, Long>()
     private val client = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
         .build()
 
     fun getCached(z: Int, x: Int, y: Int): ImageBitmap? = cache.get("$z/$x/$y")
@@ -101,33 +104,43 @@ private object OsmTileCache {
         val key = "$z/$x/$y"
         cache.get(key)?.let { return it }
         val lastFail = failedTiles[key]
-        if (lastFail != null && System.currentTimeMillis() - lastFail < 30_000L) {
+        if (lastFail != null && System.currentTimeMillis() - lastFail < 20_000L) {
             return null
         }
 
+        val sub = arrayOf("a", "b", "c")[((x + y).let { if (it < 0) -it else it }) % 3]
+        val urls = listOf(
+            "https://$sub.tile.openstreetmap.org/$z/$x/$y.png",
+            "https://basemaps.cartocdn.com/rastertiles/voyager/$z/$x/$y.png"
+        )
+
         return withContext(Dispatchers.IO) {
-            try {
-                val url = "https://tile.openstreetmap.org/$z/$x/$y.png"
-                val req = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", "SpesaVicinoAndroid/1.0 (family-grocery-finder)")
-                    .get()
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        failedTiles[key] = System.currentTimeMillis()
-                        return@withContext null
+            for (url in urls) {
+                try {
+                    val req = Request.Builder()
+                        .url(url)
+                        .header("User-Agent", "SpesaVicinoAndroid/1.0 (family-grocery-finder)")
+                        .get()
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            val bytes = resp.body?.bytes()
+                            if (bytes != null) {
+                                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                                if (bmp != null) {
+                                    val img = bmp.asImageBitmap()
+                                    cache.put(key, img)
+                                    failedTiles.remove(key)
+                                    return@withContext img
+                                }
+                            }
+                        }
                     }
-                    val bytes = resp.body?.bytes() ?: return@withContext null
-                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@withContext null
-                    val img = bmp.asImageBitmap()
-                    cache.put(key, img)
-                    img
+                } catch (_: Exception) {
                 }
-            } catch (_: Exception) {
-                failedTiles[key] = System.currentTimeMillis()
-                null
             }
+            failedTiles[key] = System.currentTimeMillis()
+            null
         }
     }
 }
@@ -240,12 +253,19 @@ fun NearbyStoresMapView(
         }
 
         LaunchedEffect(visibleTileKeys) {
-            visibleTileKeys.take(16).forEach { (z, x, y) ->
-                if (OsmTileCache.getCached(z, x, y) == null) {
-                    val loaded = OsmTileCache.fetchTile(z, x, y)
-                    if (loaded != null) {
-                        tileRevision++
-                    }
+            val missing = visibleTileKeys.take(20).filter { (z, x, y) ->
+                OsmTileCache.getCached(z, x, y) == null
+            }
+            if (missing.isNotEmpty()) {
+                coroutineScope {
+                    missing.map { (z, x, y) ->
+                        async {
+                            val loaded = OsmTileCache.fetchTile(z, x, y)
+                            if (loaded != null) {
+                                tileRevision++
+                            }
+                        }
+                    }.awaitAll()
                 }
             }
         }

@@ -10,7 +10,7 @@ class SyncPreferences(context: Context) {
     fun getConfig(): BackgroundSyncConfig {
         return BackgroundSyncConfig(
             enabled = prefs.getBoolean(KEY_BG_ENABLED, true),
-            wifiOnly = prefs.getBoolean(KEY_WIFI_ONLY, true),
+            wifiOnly = prefs.getBoolean(KEY_WIFI_ONLY, false),
             lastBackgroundSyncMillis = prefs.getLong(KEY_LAST_BG_SYNC, 0L).takeIf { it > 0L }
         )
     }
@@ -21,7 +21,7 @@ class SyncPreferences(context: Context) {
         prefs.edit().putBoolean(KEY_BG_ENABLED, enabled).apply()
     }
 
-    fun isWifiOnly(): Boolean = prefs.getBoolean(KEY_WIFI_ONLY, true)
+    fun isWifiOnly(): Boolean = prefs.getBoolean(KEY_WIFI_ONLY, false)
 
     fun setWifiOnly(wifiOnly: Boolean) {
         prefs.edit().putBoolean(KEY_WIFI_ONLY, wifiOnly).apply()

@@ -305,7 +305,7 @@ class LocalFamilyRepository(
         item: ShoppingItem,
         actorProfileId: String,
         actorName: String
-    ): Result<Unit> = runCatching {
+    ): Result<Pair<ShoppingItem, FamilyActivity>> = runCatching {
         val now = System.currentTimeMillis()
         val nextChecked = !item.checked
         val updated = item.copy(
@@ -328,6 +328,7 @@ class LocalFamilyRepository(
             itemDao.upsertItem(updated)
             activityDao.insertActivity(activity)
         }
+        updated to activity
     }
 
     suspend fun updateItemDetails(
@@ -337,28 +338,29 @@ class LocalFamilyRepository(
         unit: String,
         category: String,
         note: String?
-    ): Result<Unit> = runCatching {
+    ): Result<ShoppingItem> = runCatching {
         val cleanName = name.trim()
         require(cleanName.isNotEmpty()) { "Inserisci il nome dell'articolo." }
         val existing = itemDao.getItemById(itemId) ?: error("Articolo non trovato.")
-        itemDao.upsertItem(
-            existing.copy(
-                name = cleanName,
-                quantity = quantity.coerceAtLeast(1L),
-                unit = unit.ifBlank { "pz" },
-                category = category,
-                note = note?.trim()?.takeIf { it.isNotEmpty() },
-                updatedAtMillis = System.currentTimeMillis()
-            )
+        val updated = existing.copy(
+            name = cleanName,
+            quantity = quantity.coerceAtLeast(1L),
+            unit = unit.ifBlank { "pz" },
+            category = category,
+            note = note?.trim()?.takeIf { it.isNotEmpty() },
+            updatedAtMillis = System.currentTimeMillis()
         )
+        itemDao.upsertItem(updated)
+        updated
     }
 
     suspend fun deleteItem(
         item: ShoppingItem,
         actorProfileId: String,
         actorName: String
-    ): Result<Unit> = runCatching {
+    ): Result<Pair<ShoppingItem, FamilyActivity>> = runCatching {
         val now = System.currentTimeMillis()
+        val tombstone = item.copy(deleted = true, updatedAtMillis = now)
         val activity = FamilyActivity(
             id = UUID.randomUUID().toString(),
             familyId = item.familyId,
@@ -370,9 +372,10 @@ class LocalFamilyRepository(
             createdAtMillis = now
         )
         db.withTransaction {
-            itemDao.upsertItem(item.copy(deleted = true, updatedAtMillis = now))
+            itemDao.upsertItem(tombstone)
             activityDao.insertActivity(activity)
         }
+        tombstone to activity
     }
 
     suspend fun clearCheckedItems(items: List<ShoppingItem>): Result<Unit> = runCatching {
@@ -380,6 +383,107 @@ class LocalFamilyRepository(
         val now = System.currentTimeMillis()
         val tombstones = items.map { it.copy(deleted = true, updatedAtMillis = now) }
         itemDao.upsertItems(tombstones)
+    }
+
+    suspend fun getActivitiesForItemSince(familyId: String, itemId: String): List<FamilyActivity> =
+        activityDao.getActivitiesForSync(familyId).filter { it.itemId == itemId }
+
+    suspend fun syncRemoteFamiliesList(
+        remoteFamilies: List<Family>,
+        localProfileId: String
+    ) {
+        if (remoteFamilies.isEmpty()) return
+        val now = System.currentTimeMillis()
+        db.withTransaction {
+            remoteFamilies.forEach { remote ->
+                val local = familyDao.getFamilyById(remote.id)
+                if (local == null) {
+                    if (!remote.deleted) {
+                        familyDao.upsertFamily(remote)
+                    }
+                } else if (remote.updatedAtMillis >= local.updatedAtMillis) {
+                    familyDao.upsertFamily(remote)
+                }
+            }
+            val profile = profileDao.getProfileById(localProfileId)
+            val currentActive = profile?.activeFamilyId?.let { familyDao.getFamilyById(it) }
+            if (currentActive == null || currentActive.deleted) {
+                val firstValid = remoteFamilies.firstOrNull { !it.deleted }
+                if (firstValid != null) {
+                    profileDao.updateActiveFamily(localProfileId, firstValid.id, now)
+                }
+            }
+        }
+    }
+
+    suspend fun applyRemoteMembers(
+        familyId: String,
+        remoteMembers: List<FamilyMember>,
+        localProfileId: String
+    ): Boolean {
+        var removedLocalUser = false
+        db.withTransaction {
+            val existing = memberDao.getAllMembersForSync(familyId).associateBy { it.id }
+            val toUpsert = mutableListOf<FamilyMember>()
+            for (remote in remoteMembers) {
+                val local = existing[remote.id]
+                if (local == null || remote.updatedAtMillis >= local.updatedAtMillis) {
+                    toUpsert.add(remote)
+                    if (remote.profileId == localProfileId && remote.removed && local?.removed != true) {
+                        removedLocalUser = true
+                    }
+                }
+            }
+            if (toUpsert.isNotEmpty()) {
+                memberDao.upsertMembers(toUpsert)
+            }
+        }
+        return removedLocalUser
+    }
+
+    suspend fun applyRemoteItems(
+        familyId: String,
+        remoteItems: List<ShoppingItem>,
+        localProfileId: String,
+        emitAlertsForNewItems: Boolean
+    ): RemoteSyncEvents {
+        val addedItems = mutableListOf<ShoppingItem>()
+        val checkedItems = mutableListOf<ShoppingItem>()
+        val uncheckedItems = mutableListOf<ShoppingItem>()
+        db.withTransaction {
+            val existing = itemDao.getAllItemsForSync(familyId).associateBy { it.id }
+            val toUpsert = mutableListOf<ShoppingItem>()
+            for (remote in remoteItems) {
+                val local = existing[remote.id]
+                if (local == null) {
+                    toUpsert.add(remote)
+                    if (emitAlertsForNewItems && !remote.deleted && remote.addedByProfileId != localProfileId) {
+                        addedItems.add(remote)
+                    }
+                } else if (remote.updatedAtMillis > local.updatedAtMillis) {
+                    toUpsert.add(remote)
+                    if (!remote.deleted && local.deleted && remote.addedByProfileId != localProfileId) {
+                        addedItems.add(remote)
+                    } else if (!remote.deleted && !local.deleted && local.checked != remote.checked && remote.checkedByProfileId != localProfileId) {
+                        if (remote.checked) checkedItems.add(remote) else uncheckedItems.add(remote)
+                    }
+                }
+            }
+            if (toUpsert.isNotEmpty()) {
+                itemDao.upsertItems(toUpsert)
+            }
+        }
+        return RemoteSyncEvents(
+            addedItems = addedItems,
+            checkedItems = checkedItems,
+            uncheckedItems = uncheckedItems
+        )
+    }
+
+    suspend fun applyRemoteActivities(activities: List<FamilyActivity>) {
+        if (activities.isNotEmpty()) {
+            activityDao.insertActivities(activities)
+        }
     }
 
     // P2P Synchronization Operations & Battery/Data-Efficient Delta Helpers

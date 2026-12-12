@@ -1,123 +1,368 @@
 {
   "entities": {
-    "UserProfile": {
-      "title": "UserProfile",
-      "description": "Authenticated user profile and active family reference (PII isolated to owner).",
+    "UserProfileDoc": {
+      "title": "UserProfileDoc",
+      "description": "Authenticated user's SpesaVicino profile paired with internal profileId and active family selection.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
-        "displayName": { "type": "string", "description": "Display name shown to family members." },
-        "email": { "type": "string", "description": "Owner email address (private)." },
-        "activeFamilyId": { "type": "string", "description": "Currently selected family group ID." },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "profileId": {
+          "type": "string",
+          "description": "Friendly internal paired identifier such as GIUL-7K2M9P."
+        },
+        "username": {
+          "type": "string",
+          "description": "Display username shown to family members."
+        },
+        "activeFamilyId": {
+          "type": "string",
+          "description": "Optional active family document ID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp written via FieldValue.serverTimestamp()."
+        }
       },
-      "required": ["userId", "displayName", "createdAt", "updatedAt"]
+      "required": [
+        "uid",
+        "profileId",
+        "username",
+        "createdAt",
+        "updatedAt"
+      ]
     },
-    "Family": {
-      "title": "Family",
-      "description": "Shared family household group for synced shopping lists.",
+    "FamilyDoc": {
+      "title": "FamilyDoc",
+      "description": "Shared shopping family group accessible across any distance over cellular or Wi-Fi.",
       "type": "object",
       "properties": {
-        "name": { "type": "string", "description": "Family display name." },
-        "inviteCode": { "type": "string", "description": "6-character invite code for joining." },
-        "ownerId": { "type": "string", "description": "Creator UID." },
-        "memberUids": { "type": "array", "description": "Bounded list of member UIDs (max 15)." },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+        "name": {
+          "type": "string",
+          "description": "Family display name."
+        },
+        "inviteCode": {
+          "type": "string",
+          "description": "Alphanumeric invite code for invite link lookup."
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the family owner."
+        },
+        "ownerProfileId": {
+          "type": "string",
+          "description": "Friendly profile ID of the family owner."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Bounded list of Firebase Auth UIDs belonging to the family (max 25)."
+        },
+        "deleted": {
+          "type": "boolean",
+          "description": "Soft-delete flag."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp written via FieldValue.serverTimestamp()."
+        }
       },
-      "required": ["name", "inviteCode", "ownerId", "memberUids", "createdAt", "updatedAt"]
+      "required": [
+        "name",
+        "inviteCode",
+        "ownerUid",
+        "ownerProfileId",
+        "memberUids",
+        "deleted",
+        "createdAt",
+        "updatedAt"
+      ]
     },
-    "FamilyInvite": {
-      "title": "FamilyInvite",
-      "description": "Invite code lookup document mapping inviteCode to familyId.",
+    "InviteCodeDoc": {
+      "title": "InviteCodeDoc",
+      "description": "Lookup index keyed by uppercase invite code allowing signed-in users with the secret link to join remotely.",
       "type": "object",
       "properties": {
-        "familyId": { "type": "string", "description": "Target family document ID." },
-        "familyName": { "type": "string", "description": "Target family name." },
-        "ownerId": { "type": "string", "description": "Owner UID of the family." },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." }
+        "familyId": {
+          "type": "string",
+          "description": "Target family document ID."
+        },
+        "familyName": {
+          "type": "string",
+          "description": "Display name of the invited family."
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the family owner."
+        },
+        "ownerProfileId": {
+          "type": "string",
+          "description": "Friendly profile ID of the family owner."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether this invite code is currently active."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp written via FieldValue.serverTimestamp()."
+        }
       },
-      "required": ["familyId", "familyName", "ownerId", "createdAt"]
+      "required": [
+        "familyId",
+        "familyName",
+        "ownerUid",
+        "ownerProfileId",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
     },
-    "FamilyMember": {
-      "title": "FamilyMember",
-      "description": "Public within-family member profile (no PII email).",
+    "FamilyMemberDoc": {
+      "title": "FamilyMemberDoc",
+      "description": "Member metadata inside a shared family with denormalized memberUids for list authorization.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string", "description": "Member UID." },
-        "familyId": { "type": "string", "description": "Parent family ID." },
-        "displayName": { "type": "string", "description": "Member display name." },
-        "role": { "type": "string", "enum": ["OWNER", "MEMBER"], "description": "Member role." },
-        "memberUids": { "type": "array", "description": "Denormalized family member UIDs for flat list rules." },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+        "uid": {
+          "type": "string",
+          "description": "Member's Firebase Auth UID matching the document ID."
+        },
+        "familyId": {
+          "type": "string",
+          "description": "Parent family document ID."
+        },
+        "profileId": {
+          "type": "string",
+          "description": "Member's friendly internal profile ID."
+        },
+        "username": {
+          "type": "string",
+          "description": "Member display name."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["OWNER", "MEMBER"],
+          "description": "Role within the family."
+        },
+        "removed": {
+          "type": "boolean",
+          "description": "Whether the member left or was removed."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Denormalized authorized UIDs from the parent family."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp written via FieldValue.serverTimestamp()."
+        }
       },
-      "required": ["userId", "familyId", "displayName", "role", "memberUids", "createdAt", "updatedAt"]
+      "required": [
+        "uid",
+        "familyId",
+        "profileId",
+        "username",
+        "role",
+        "removed",
+        "memberUids",
+        "createdAt",
+        "updatedAt"
+      ]
     },
-    "ShoppingItem": {
-      "title": "ShoppingItem",
-      "description": "Synced grocery item belonging to a family.",
+    "ShoppingItemDoc": {
+      "title": "ShoppingItemDoc",
+      "description": "Shared grocery list item synchronized across devices in real time.",
       "type": "object",
       "properties": {
-        "familyId": { "type": "string", "description": "Parent family ID." },
-        "name": { "type": "string", "description": "Item name." },
-        "quantity": { "type": "integer", "description": "Item quantity (>= 1)." },
-        "unit": { "type": "string", "description": "Unit label (pz, kg, g, L, conf)." },
-        "category": { "type": "string", "description": "Grocery aisle category." },
-        "note": { "type": "string", "description": "Optional note or preferred brand." },
-        "checked": { "type": "boolean", "description": "Whether the item has been checked off." },
-        "addedByUid": { "type": "string", "description": "UID of member who added the item." },
-        "addedByName": { "type": "string", "description": "Name of member who added the item." },
-        "checkedByUid": { "type": "string", "description": "UID of member who last checked/unchecked." },
-        "checkedByName": { "type": "string", "description": "Name of member who last checked/unchecked." },
-        "memberUids": { "type": "array", "description": "Denormalized member UIDs for flat list authorization." },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+        "familyId": {
+          "type": "string",
+          "description": "Parent family document ID."
+        },
+        "name": {
+          "type": "string",
+          "description": "Grocery item name."
+        },
+        "quantity": {
+          "type": "integer",
+          "description": "Requested item quantity (>= 1)."
+        },
+        "unit": {
+          "type": "string",
+          "description": "Measurement unit (pz, kg, L, etc.)."
+        },
+        "category": {
+          "type": "string",
+          "description": "Grocery department label."
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional extra details or brand preference."
+        },
+        "checked": {
+          "type": "boolean",
+          "description": "Whether item has been picked up."
+        },
+        "addedByProfileId": {
+          "type": "string",
+          "description": "Friendly profile ID of the creator."
+        },
+        "addedByName": {
+          "type": "string",
+          "description": "Display name of the creator."
+        },
+        "checkedByProfileId": {
+          "type": "string",
+          "description": "Optional friendly profile ID of who checked/unchecked the item."
+        },
+        "checkedByName": {
+          "type": "string",
+          "description": "Optional display name of who checked/unchecked the item."
+        },
+        "deleted": {
+          "type": "boolean",
+          "description": "Soft-delete tombstone flag."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Denormalized authorized UIDs from the parent family."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of last modifier."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp written via FieldValue.serverTimestamp()."
+        }
       },
-      "required": ["familyId", "name", "quantity", "unit", "category", "checked", "addedByUid", "addedByName", "memberUids", "createdAt", "updatedAt"]
+      "required": [
+        "familyId",
+        "name",
+        "quantity",
+        "unit",
+        "category",
+        "checked",
+        "addedByProfileId",
+        "addedByName",
+        "deleted",
+        "memberUids",
+        "updatedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
     },
-    "FamilyActivity": {
-      "title": "FamilyActivity",
-      "description": "Real-time family activity log entry for added/checked items.",
+    "FamilyActivityDoc": {
+      "title": "FamilyActivityDoc",
+      "description": "Immutable activity feed entry recording add, check, uncheck, or removal events.",
       "type": "object",
       "properties": {
-        "familyId": { "type": "string", "description": "Parent family ID." },
-        "itemId": { "type": "string", "description": "Related shopping item ID." },
-        "itemName": { "type": "string", "description": "Item name snapshot." },
-        "action": { "type": "string", "enum": ["ADDED", "CHECKED", "UNCHECKED", "REMOVED"], "description": "Action type." },
-        "actorUid": { "type": "string", "description": "UID of member performing action." },
-        "actorName": { "type": "string", "description": "Display name of member performing action." },
-        "memberUids": { "type": "array", "description": "Denormalized member UIDs." },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+        "familyId": {
+          "type": "string",
+          "description": "Parent family document ID."
+        },
+        "itemId": {
+          "type": "string",
+          "description": "Related shopping item ID."
+        },
+        "itemName": {
+          "type": "string",
+          "description": "Snapshot name of the item."
+        },
+        "action": {
+          "type": "string",
+          "enum": ["ADDED", "CHECKED", "UNCHECKED", "REMOVED"],
+          "description": "Action type performed."
+        },
+        "actorProfileId": {
+          "type": "string",
+          "description": "Friendly profile ID of actor."
+        },
+        "actorName": {
+          "type": "string",
+          "description": "Display name of actor."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Denormalized authorized UIDs from the parent family."
+        },
+        "createdByUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the actor."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp written via FieldValue.serverTimestamp()."
+        }
       },
-      "required": ["familyId", "itemId", "itemName", "action", "actorUid", "actorName", "memberUids", "createdAt"]
+      "required": [
+        "familyId",
+        "itemId",
+        "itemName",
+        "action",
+        "actorProfileId",
+        "actorName",
+        "memberUids",
+        "createdByUid",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
     "/users/{userId}": {
-      "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Private user profile and active family preference."
+      "schema": { "$ref": "#/entities/UserProfileDoc" },
+      "description": "Private user profile metadata keyed by Firebase Auth UID."
     },
     "/families/{familyId}": {
-      "schema": { "$ref": "#/entities/Family" },
-      "description": "Shared family household records."
+      "schema": { "$ref": "#/entities/FamilyDoc" },
+      "description": "Shared family groups queried by memberUids."
     },
-    "/family_invites/{inviteCode}": {
-      "schema": { "$ref": "#/entities/FamilyInvite" },
-      "description": "Lookup table mapping inviteCode to familyId without exposing full family list."
+    "/invite_codes/{code}": {
+      "schema": { "$ref": "#/entities/InviteCodeDoc" },
+      "description": "Invite code lookup records supporting remote joins over cellular or Wi-Fi."
     },
-    "/families/{familyId}/members/{memberId}": {
-      "schema": { "$ref": "#/entities/FamilyMember" },
-      "description": "Member display profiles within a family."
+    "/families/{familyId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/FamilyMemberDoc" },
+      "description": "Family members subcollection with denormalized memberUids."
     },
     "/families/{familyId}/items/{itemId}": {
-      "schema": { "$ref": "#/entities/ShoppingItem" },
-      "description": "Synced family shopping list items."
+      "schema": { "$ref": "#/entities/ShoppingItemDoc" },
+      "description": "Family shopping list items subcollection with denormalized memberUids."
     },
-    "/families/{familyId}/activity/{activityId}": {
-      "schema": { "$ref": "#/entities/FamilyActivity" },
-      "description": "Real-time family shopping activity feed."
+    "/families/{familyId}/activities/{activityId}": {
+      "schema": { "$ref": "#/entities/FamilyActivityDoc" },
+      "description": "Family activity feed subcollection with denormalized memberUids."
     }
   }
 }

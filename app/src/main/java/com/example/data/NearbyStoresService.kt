@@ -45,8 +45,8 @@ class NearbyStoresService(private val context: Context) {
     private val storesCache = ConcurrentHashMap<String, CachedEntry<List<NearbyPlace>>>()
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(9, TimeUnit.SECONDS)
         .build()
 
     private val fusedLocationClient by lazy {
@@ -165,13 +165,16 @@ class NearbyStoresService(private val context: Context) {
 
             val location = nominatimResult.getOrElse { primaryErr ->
                 if (primaryErr is IllegalArgumentException) {
-                    return@withContext Result.failure(primaryErr)
+                    // Double-check Photon before reporting not found
+                    searchLocationViaPhoton(clean)
+                        ?: return@withContext Result.failure(primaryErr)
+                } else {
+                    Log.w(TAG, "Nominatim search failed, trying Photon fallback", primaryErr)
+                    searchLocationViaPhoton(clean)
+                        ?: return@withContext Result.failure(
+                            IllegalStateException("Impossibile trovare la località al momento. Riprova tra poco.")
+                        )
                 }
-                Log.w(TAG, "Nominatim search failed, trying Photon fallback", primaryErr)
-                searchLocationViaPhoton(clean)
-                    ?: return@withContext Result.failure(
-                        IllegalStateException("Impossibile trovare la località al momento. Riprova tra poco.")
-                    )
             }
 
             geocodeCache[cacheKey] = CachedEntry(location, System.currentTimeMillis())
@@ -235,58 +238,130 @@ class NearbyStoresService(private val context: Context) {
             }
         }
 
-        val overpassQuery = """
-            [out:json][timeout:30];
-            nwr["shop"~"^(supermarket|convenience|greengrocer|bakery|butcher|seafood|cheese|dairy|deli|organic|chemist|department_store|wholesale)$"](around:$safeRadius,$latitude,$longitude);
-            out center tags 60;
-        """.trimIndent()
+        // Exact shop tags are dramatically faster than regex queries in Overpass, especially at larger radii.
+        val overpassQuery = if (safeRadius <= 15_000) {
+            """
+            [out:json][timeout:8];
+            (
+              nwr["shop"="supermarket"](around:$safeRadius,$latitude,$longitude);
+              nwr["shop"="convenience"](around:$safeRadius,$latitude,$longitude);
+              nwr["shop"="greengrocer"](around:$safeRadius,$latitude,$longitude);
+              nwr["shop"="bakery"](around:$safeRadius,$latitude,$longitude);
+              nwr["shop"="butcher"](around:$safeRadius,$latitude,$longitude);
+              nwr["shop"="department_store"](around:$safeRadius,$latitude,$longitude);
+              nwr["shop"="chemist"](around:$safeRadius,$latitude,$longitude);
+            );
+            out center tags 40;
+            """.trimIndent()
+        } else {
+            """
+            [out:json][timeout:8];
+            (
+              nwr["shop"="supermarket"](around:$safeRadius,$latitude,$longitude);
+              nwr["shop"="department_store"](around:$safeRadius,$latitude,$longitude);
+              nwr["shop"="wholesale"](around:$safeRadius,$latitude,$longitude);
+            );
+            out center tags 35;
+            """.trimIndent()
+        }
 
         val endpoints = listOf(
             "https://overpass-api.de/api/interpreter",
             "https://lz4.overpass-api.de/api/interpreter",
-            "https://z.overpass-api.de/api/interpreter",
             "https://overpass.private.coffee/api/interpreter"
         )
 
         var lastError: Exception? = null
-        for (endpoint in endpoints) {
-            try {
-                val formBody = FormBody.Builder()
-                    .add("data", overpassQuery)
-                    .build()
-                val request = Request.Builder()
-                    .url(endpoint)
-                    .header("User-Agent", "SpesaVicinoAndroid/1.0 (family-grocery-finder)")
-                    .header("Accept", "application/json, text/xml;q=0.8")
-                    .post(formBody)
-                    .build()
-
-                client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        lastError = IllegalStateException("Servizio mappe HTTP ${response.code}")
-                        return@use
+        val places = kotlinx.coroutines.coroutineScope {
+            val photonDeferred = kotlinx.coroutines.async {
+                runCatching { findNearbyStoresViaPhoton(latitude, longitude, safeRadius) }.getOrDefault(emptyList())
+            }
+            val overpassDeferred = endpoints.map { endpoint ->
+                kotlinx.coroutines.async {
+                    try {
+                        val formBody = FormBody.Builder()
+                            .add("data", overpassQuery)
+                            .build()
+                        val request = Request.Builder()
+                            .url(endpoint)
+                            .header("User-Agent", "SpesaVicinoAndroid/1.0 (family-grocery-finder)")
+                            .header("Accept", "application/json, text/xml;q=0.8")
+                            .post(formBody)
+                            .build()
+                        client.newCall(request).execute().use { response ->
+                            if (!response.isSuccessful) {
+                                lastError = IllegalStateException("Servizio mappe HTTP ${response.code}")
+                                emptyList()
+                            } else {
+                                parseOverpassResponseBody(
+                                    response.body?.string().orEmpty(),
+                                    latitude,
+                                    longitude
+                                )
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Overpass endpoint $endpoint failed: ${e.message}")
+                        lastError = e
+                        emptyList()
                     }
-                    val body = response.body?.string().orEmpty()
-                    val places = parseOverpassResponseBody(body, latitude, longitude)
-                    storesCache[cacheKey] = CachedEntry(places, System.currentTimeMillis())
-                    return@withContext Result.success(places)
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "Overpass endpoint $endpoint failed: ${e.message}")
-                lastError = e
+            }
+
+            // Give Overpass mirrors up to 3.5s for richer store tags; otherwise take fast Photon results immediately
+            val fastOverpass = kotlinx.coroutines.withTimeoutOrNull(3_500L) {
+                var best: List<NearbyPlace> = emptyList()
+                for (d in overpassDeferred) {
+                    val res = runCatching { d.await() }.getOrDefault(emptyList())
+                    if (res.isNotEmpty()) {
+                        best = res
+                        break
+                    }
+                }
+                best
+            }.orEmpty()
+
+            if (fastOverpass.isNotEmpty()) {
+                overpassDeferred.forEach { it.cancel() }
+                photonDeferred.cancel()
+                fastOverpass
+            } else {
+                val photonStores = runCatching { photonDeferred.await() }.getOrDefault(emptyList())
+                if (photonStores.isNotEmpty()) {
+                    overpassDeferred.forEach { it.cancel() }
+                    photonStores
+                } else {
+                    var remainingOverpass: List<NearbyPlace> = emptyList()
+                    for (d in overpassDeferred) {
+                        val res = runCatching { d.await() }.getOrDefault(emptyList())
+                        if (res.isNotEmpty()) {
+                            remainingOverpass = res
+                            break
+                        }
+                    }
+                    overpassDeferred.forEach { it.cancel() }
+                    remainingOverpass
+                }
             }
         }
 
-        // Fallback to Photon / Nominatim OpenStreetMap POI search if Overpass servers are overloaded or returning XML errors
-        val photonFallback = runCatching {
-            findNearbyStoresViaPhoton(latitude, longitude, safeRadius)
-        }.getOrNull()
+        if (places.isNotEmpty()) {
+            storesCache[cacheKey] = CachedEntry(places, System.currentTimeMillis())
+            return@withContext Result.success(places)
+        }
 
-        if (!photonFallback.isNullOrEmpty()) {
-            storesCache[cacheKey] = CachedEntry(photonFallback, System.currentTimeMillis())
-            return@withContext Result.success(photonFallback)
+        // Reuse stale cache if network temporarily blipped
+        storesCache[cacheKey]?.let { stale ->
+            if (stale.value.isNotEmpty()) {
+                return@withContext Result.success(stale.value)
+            }
+        }
+
+        if (lastError == null) {
+            // Endpoints succeeded cleanly with 0 stores in this area
+            return@withContext Result.success(emptyList())
         }
 
         val friendlyMessage = when {
@@ -418,34 +493,35 @@ class NearbyStoresService(private val context: Context) {
         return collectedPlaces.sortedBy { it.distanceMeters }.take(25)
     }
 
-    private fun findNearbyStoresViaPhoton(
+    private suspend fun findNearbyStoresViaPhoton(
         userLat: Double,
         userLon: Double,
         radiusMeters: Int
-    ): List<NearbyPlace> {
+    ): List<NearbyPlace> = kotlinx.coroutines.coroutineScope {
         val queries = listOf("supermarket", "alimentari", "bakery")
-        val seenKeys = mutableSetOf<String>()
-        val collected = mutableListOf<NearbyPlace>()
+        val seenKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+        val perQueryLists = queries.map { q ->
+            kotlinx.coroutines.async(Dispatchers.IO) {
+                runCatching {
+                    val encoded = URLEncoder.encode(q, "UTF-8")
+                    val url = "https://photon.komoot.io/api/?q=$encoded&lat=$userLat&lon=$userLon&limit=25&lang=it"
+                    val request = Request.Builder()
+                        .url(url)
+                        .header("User-Agent", "SpesaVicinoAndroid/1.0")
+                        .header("Accept", "application/json")
+                        .get()
+                        .build()
 
-        for (q in queries) {
-            val encoded = URLEncoder.encode(q, "UTF-8")
-            val url = "https://photon.komoot.io/api/?q=$encoded&lat=$userLat&lon=$userLon&limit=25&lang=it"
-            val request = Request.Builder()
-                .url(url)
-                .header("User-Agent", "SpesaVicinoAndroid/1.0")
-                .header("Accept", "application/json")
-                .get()
-                .build()
-
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@use
-                val body = response.body?.string().orEmpty().trim()
-                if (!body.startsWith("{")) return@use
-                val parsed = parsePhotonStoresJson(body, userLat, userLon, radiusMeters, seenKeys)
-                collected.addAll(parsed)
+                    client.newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) return@use emptyList()
+                        val body = response.body?.string().orEmpty().trim()
+                        if (!body.startsWith("{")) return@use emptyList()
+                        parsePhotonStoresJson(body, userLat, userLon, radiusMeters, seenKeys)
+                    }
+                }.getOrDefault(emptyList())
             }
         }
-        return collected.sortedBy { it.distanceMeters }.take(25)
+        perQueryLists.flatMap { it.await() }.sortedBy { it.distanceMeters }.take(25)
     }
 
     internal fun parsePhotonStoresJson(

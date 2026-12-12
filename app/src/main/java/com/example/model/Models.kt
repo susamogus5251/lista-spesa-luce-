@@ -142,7 +142,7 @@ data class P2pNodeStatus(
     val isDiscovering: Boolean = false,
     val localIpAddress: String? = null,
     val localPort: Int = 0,
-    val statusMessage: String = "Inizializzazione rete P2P...",
+    val statusMessage: String = "Sync Cloud attivo • Rete mobile / Wi-Fi",
     val lastSyncMillis: Long? = null,
     val isAppInForeground: Boolean = true,
     val skippedNoChangeSyncs: Int = 0,
@@ -151,7 +151,7 @@ data class P2pNodeStatus(
 
 data class BackgroundSyncConfig(
     val enabled: Boolean = true,
-    val wifiOnly: Boolean = true,
+    val wifiOnly: Boolean = false,
     val lastBackgroundSyncMillis: Long? = null
 )
 
