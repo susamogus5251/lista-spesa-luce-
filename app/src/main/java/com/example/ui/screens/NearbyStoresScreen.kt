@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.Euro
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Map
@@ -345,7 +346,7 @@ fun NearbyStoresScreen(
                     CircularProgressIndicator()
                     Spacer(modifier = Modifier.height(14.dp))
                     Text(
-                        text = "Ricerca negozi vicini su OpenStreetMap e analisi prodotti/offerte...",
+                        text = "Ricerca negozi vicini e connessione ai siti web per prezzi e offerte...",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -473,7 +474,7 @@ fun NearbyStoresScreen(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "Negozi ordinati per articoli abbinati. Sotto ogni lista trovi la stima indicativa della spesa.",
+                                        text = "Prezzi e offerte vengono recuperati dai siti ufficiali dei negozi (dove disponibili) o stimati per insegna.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onTertiaryContainer
                                     )
@@ -486,6 +487,9 @@ fun NearbyStoresScreen(
                                 group = group,
                                 onOpenMap = {
                                     openStoreDirections(context, group.store, onShowFeedback)
+                                },
+                                onOpenWebsite = { siteUrl ->
+                                    openStoreWebsite(context, siteUrl, onShowFeedback)
                                 }
                             )
                         }
@@ -503,9 +507,11 @@ fun NearbyStoresScreen(
 @Composable
 private fun StoreMatchGroupCard(
     group: StoreProductGroup,
-    onOpenMap: () -> Unit
+    onOpenMap: () -> Unit,
+    onOpenWebsite: (String) -> Unit
 ) {
     val store = group.store
+    val siteUrl = group.websiteUrl ?: store.websiteUrl
     val distanceLabel = if (store.distanceMeters < 1000) {
         "${store.distanceMeters} m"
     } else {
@@ -571,15 +577,29 @@ private fun StoreMatchGroupCard(
                     )
                 }
 
-                IconButton(
-                    onClick = onOpenMap,
-                    modifier = Modifier.testTag("open_map_${store.osmId}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Directions,
-                        contentDescription = "Indicazioni stradali",
-                        tint = MaterialTheme.colorScheme.primary
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (!siteUrl.isNullOrBlank()) {
+                        IconButton(
+                            onClick = { onOpenWebsite(siteUrl) },
+                            modifier = Modifier.testTag("open_website_${store.osmId}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Language,
+                                contentDescription = "Apri sito e offerte negozio",
+                                tint = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onOpenMap,
+                        modifier = Modifier.testTag("open_map_${store.osmId}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Directions,
+                            contentDescription = "Indicazioni stradali",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
 
@@ -609,6 +629,20 @@ private fun StoreMatchGroupCard(
                                         text = "1 solo viaggio",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                            if (group.scrapedFromWebsite) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text(
+                                        text = "Sito online",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                     )
@@ -750,11 +784,29 @@ private fun MatchedProductRow(product: StoreMatchedProduct) {
                 )
                 if (product.estimatedPriceEuro != null) {
                     Text(
-                        text = String.format(Locale.ITALIAN, "~€%.2f", product.estimatedPriceEuro),
+                        text = String.format(
+                            Locale.ITALIAN,
+                            if (product.isVerifiedFromWebsite) "€%.2f" else "~€%.2f",
+                            product.estimatedPriceEuro
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary
                     )
+                }
+                if (product.isVerifiedFromWebsite) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = "Dal sito",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
                 }
                 if (product.hasOffer && !product.offerBadge.isNullOrBlank()) {
                     Surface(
@@ -947,6 +999,24 @@ internal fun openStoreDirections(
         if (!webLaunched) {
             onShowFeedback("Nessuna app mappe o browser disponibile.")
         }
+    }
+}
+
+internal fun openStoreWebsite(
+    context: android.content.Context,
+    rawUrl: String,
+    onShowFeedback: (String) -> Unit
+) {
+    val safeUrl = if (rawUrl.startsWith("http://", ignoreCase = true) || rawUrl.startsWith("https://", ignoreCase = true)) {
+        rawUrl
+    } else {
+        "https://$rawUrl"
+    }
+    val launched = runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)))
+    }.isSuccess
+    if (!launched) {
+        onShowFeedback("Impossibile aprire il sito web del negozio.")
     }
 }
 

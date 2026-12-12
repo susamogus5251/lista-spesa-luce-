@@ -13,11 +13,13 @@ import com.google.android.gms.tasks.CancellationTokenSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Dispatcher
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -48,8 +50,14 @@ class NearbyStoresService(private val context: Context) {
     private val storesCache = ConcurrentHashMap<String, CachedEntry<List<NearbyPlace>>>()
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(9, TimeUnit.SECONDS)
+        .dispatcher(
+            Dispatcher().apply {
+                maxRequests = 32
+                maxRequestsPerHost = 10
+            }
+        )
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(14, TimeUnit.SECONDS)
         .build()
 
     private val fusedLocationClient by lazy {
@@ -227,6 +235,47 @@ class NearbyStoresService(private val context: Context) {
         }.getOrNull()
     }
 
+    private fun computeBoundingBox(
+        latitude: Double,
+        longitude: Double,
+        radiusMeters: Int
+    ): Array<Double> {
+        val latDelta = radiusMeters / 111_320.0
+        val cosLat = cos(Math.toRadians(latitude)).coerceAtLeast(0.15)
+        val lonDelta = radiusMeters / (111_320.0 * cosLat)
+        val south = (latitude - latDelta).coerceIn(-89.0, 89.0)
+        val north = (latitude + latDelta).coerceIn(-89.0, 89.0)
+        val west = (longitude - lonDelta).coerceIn(-179.9, 179.9)
+        val east = (longitude + lonDelta).coerceIn(-179.9, 179.9)
+        return arrayOf(south, west, north, east)
+    }
+
+    private fun buildOverpassBboxQuery(
+        latitude: Double,
+        longitude: Double,
+        radiusMeters: Int
+    ): String {
+        val (south, west, north, east) = computeBoundingBox(latitude, longitude, radiusMeters)
+        val bbox = String.format(Locale.US, "%.5f,%.5f,%.5f,%.5f", south, west, north, east)
+        return if (radiusMeters <= 15_000) {
+            """
+            [out:json][timeout:10][bbox:$bbox];
+            (
+              nw["shop"~"^(supermarket|convenience|greengrocer|bakery|butcher|department_store|chemist)$"];
+            );
+            out center tags 45;
+            """.trimIndent()
+        } else {
+            """
+            [out:json][timeout:10][bbox:$bbox];
+            (
+              nw["shop"~"^(supermarket|department_store|wholesale)$"];
+            );
+            out center tags 45;
+            """.trimIndent()
+        }
+    }
+
     suspend fun findNearbyStores(
         latitude: Double,
         longitude: Double,
@@ -241,49 +290,32 @@ class NearbyStoresService(private val context: Context) {
             }
         }
 
-        // Exact shop tags are dramatically faster than regex queries in Overpass, especially at larger radii.
-        val overpassQuery = if (safeRadius <= 15_000) {
-            """
-            [out:json][timeout:8];
-            (
-              nwr["shop"="supermarket"](around:$safeRadius,$latitude,$longitude);
-              nwr["shop"="convenience"](around:$safeRadius,$latitude,$longitude);
-              nwr["shop"="greengrocer"](around:$safeRadius,$latitude,$longitude);
-              nwr["shop"="bakery"](around:$safeRadius,$latitude,$longitude);
-              nwr["shop"="butcher"](around:$safeRadius,$latitude,$longitude);
-              nwr["shop"="department_store"](around:$safeRadius,$latitude,$longitude);
-              nwr["shop"="chemist"](around:$safeRadius,$latitude,$longitude);
-            );
-            out center tags 40;
-            """.trimIndent()
+        val primaryQuery = buildOverpassBboxQuery(latitude, longitude, safeRadius)
+        val localFastQuery = if (safeRadius > 15_000) {
+            buildOverpassBboxQuery(latitude, longitude, 15_000)
         } else {
-            """
-            [out:json][timeout:8];
-            (
-              nwr["shop"="supermarket"](around:$safeRadius,$latitude,$longitude);
-              nwr["shop"="department_store"](around:$safeRadius,$latitude,$longitude);
-              nwr["shop"="wholesale"](around:$safeRadius,$latitude,$longitude);
-            );
-            out center tags 35;
-            """.trimIndent()
+            null
         }
 
         val endpoints = listOf(
             "https://overpass-api.de/api/interpreter",
             "https://lz4.overpass-api.de/api/interpreter",
+            "https://z.overpass-api.de/api/interpreter",
             "https://overpass.private.coffee/api/interpreter"
         )
 
         var lastError: Exception? = null
+        val maxAcceptRadius = (safeRadius * 1.15).toInt()
+
         val places = coroutineScope {
-            val photonDeferred = async {
-                runCatching { findNearbyStoresViaPhoton(latitude, longitude, safeRadius) }.getOrDefault(emptyList())
-            }
-            val overpassDeferred = endpoints.map { endpoint ->
+            val resultChannel = Channel<Pair<String, List<NearbyPlace>>>(capacity = Channel.UNLIMITED)
+
+            val overpassJobs = endpoints.mapIndexed { idx, endpoint ->
+                val query = if (localFastQuery != null && idx >= 2) localFastQuery else primaryQuery
                 async {
                     try {
                         val formBody = FormBody.Builder()
-                            .add("data", overpassQuery)
+                            .add("data", query)
                             .build()
                         val request = Request.Builder()
                             .url(endpoint)
@@ -294,13 +326,15 @@ class NearbyStoresService(private val context: Context) {
                         client.newCall(request).execute().use { response ->
                             if (!response.isSuccessful) {
                                 lastError = IllegalStateException("Servizio mappe HTTP ${response.code}")
-                                emptyList()
                             } else {
-                                parseOverpassResponseBody(
+                                val parsed = parseOverpassResponseBody(
                                     response.body?.string().orEmpty(),
                                     latitude,
                                     longitude
-                                )
+                                ).filter { it.distanceMeters <= maxAcceptRadius }
+                                if (parsed.isNotEmpty()) {
+                                    resultChannel.trySend("overpass" to parsed)
+                                }
                             }
                         }
                     } catch (e: CancellationException) {
@@ -308,46 +342,69 @@ class NearbyStoresService(private val context: Context) {
                     } catch (e: Exception) {
                         Log.w(TAG, "Overpass endpoint $endpoint failed: ${e.message}")
                         lastError = e
-                        emptyList()
                     }
                 }
             }
 
-            // Give Overpass mirrors up to 3.5s for richer store tags; otherwise take fast Photon results immediately
-            val fastOverpass = withTimeoutOrNull(3_500L) {
-                var best: List<NearbyPlace> = emptyList()
-                for (d in overpassDeferred) {
-                    val res = runCatching { d.await() }.getOrDefault(emptyList())
-                    if (res.isNotEmpty()) {
-                        best = res
+            val photonJob = async {
+                val photonStores = runCatching {
+                    findNearbyStoresViaPhoton(latitude, longitude, safeRadius)
+                }.getOrDefault(emptyList())
+                if (photonStores.isNotEmpty()) {
+                    resultChannel.trySend("photon" to photonStores)
+                }
+            }
+
+            val nominatimJob = async {
+                val nomStores = runCatching {
+                    findNearbyStoresViaNominatim(latitude, longitude, safeRadius)
+                }.getOrDefault(emptyList())
+                if (nomStores.isNotEmpty()) {
+                    resultChannel.trySend("nominatim" to nomStores)
+                }
+            }
+
+            val allJobs = overpassJobs + listOf(photonJob, nominatimJob)
+            val reaper = async {
+                allJobs.forEach { runCatching { it.await() } }
+                resultChannel.close()
+            }
+
+            var fastFallback: List<NearbyPlace> = emptyList()
+            var chosen: List<NearbyPlace> = emptyList()
+
+            // Give Overpass up to 4.5s for richest OSM tags (including website URLs);
+            // if Photon or Nominatim already succeeded by then, use it immediately!
+            withTimeoutOrNull(4_500L) {
+                for ((source, list) in resultChannel) {
+                    if (source == "overpass" && list.isNotEmpty()) {
+                        chosen = list
                         break
+                    } else if (fastFallback.isEmpty() && list.isNotEmpty()) {
+                        fastFallback = list
                     }
                 }
-                best
-            }.orEmpty()
+            }
 
-            if (fastOverpass.isNotEmpty()) {
-                overpassDeferred.forEach { it.cancel() }
-                photonDeferred.cancel()
-                fastOverpass
-            } else {
-                val photonStores = runCatching { photonDeferred.await() }.getOrDefault(emptyList())
-                if (photonStores.isNotEmpty()) {
-                    overpassDeferred.forEach { it.cancel() }
-                    photonStores
-                } else {
-                    var remainingOverpass: List<NearbyPlace> = emptyList()
-                    for (d in overpassDeferred) {
-                        val res = runCatching { d.await() }.getOrDefault(emptyList())
-                        if (res.isNotEmpty()) {
-                            remainingOverpass = res
+            if (chosen.isEmpty() && fastFallback.isNotEmpty()) {
+                chosen = fastFallback
+            }
+
+            if (chosen.isEmpty()) {
+                withTimeoutOrNull(8_000L) {
+                    for ((_, list) in resultChannel) {
+                        if (list.isNotEmpty()) {
+                            chosen = list
                             break
                         }
                     }
-                    overpassDeferred.forEach { it.cancel() }
-                    remainingOverpass
                 }
             }
+
+            reaper.cancel()
+            allJobs.forEach { it.cancel() }
+            resultChannel.close()
+            chosen
         }
 
         if (places.isNotEmpty()) {
@@ -501,13 +558,13 @@ class NearbyStoresService(private val context: Context) {
         userLon: Double,
         radiusMeters: Int
     ): List<NearbyPlace> = coroutineScope {
-        val queries = listOf("supermarket", "alimentari", "bakery")
+        val queries = listOf("supermercato", "supermarket", "alimentari", "panificio")
         val seenKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
         val perQueryLists = queries.map { q ->
             async(Dispatchers.IO) {
                 runCatching {
                     val encoded = URLEncoder.encode(q, "UTF-8")
-                    val url = "https://photon.komoot.io/api/?q=$encoded&lat=$userLat&lon=$userLon&limit=25&lang=it"
+                    val url = "https://photon.komoot.io/api/?q=$encoded&lat=$userLat&lon=$userLon&limit=30&lang=it"
                     val request = Request.Builder()
                         .url(url)
                         .header("User-Agent", "SpesaVicinoAndroid/1.0")
@@ -525,6 +582,74 @@ class NearbyStoresService(private val context: Context) {
             }
         }
         perQueryLists.flatMap { it.await() }.sortedBy { it.distanceMeters }.take(25)
+    }
+
+    private fun findNearbyStoresViaNominatim(
+        userLat: Double,
+        userLon: Double,
+        radiusMeters: Int
+    ): List<NearbyPlace> {
+        val (south, west, north, east) = computeBoundingBox(userLat, userLon, radiusMeters)
+        val viewbox = String.format(Locale.US, "%.5f,%.5f,%.5f,%.5f", west, north, east, south)
+        val url = "https://nominatim.openstreetmap.org/search?q=supermarket&format=jsonv2&bounded=1&viewbox=$viewbox&limit=25&extratags=1"
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", "SpesaVicinoAndroid/1.0 (family-grocery-finder)")
+            .header("Accept", "application/json")
+            .header("Accept-Language", "it,en")
+            .get()
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return emptyList()
+            val body = response.body?.string().orEmpty().trim()
+            if (!body.startsWith("[")) return emptyList()
+            val arr = JSONArray(body)
+            val seenKeys = mutableSetOf<String>()
+            val results = mutableListOf<NearbyPlace>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val lat = obj.optString("lat", "").toDoubleOrNull() ?: continue
+                val lon = obj.optString("lon", "").toDoubleOrNull() ?: continue
+                val distance = haversineMeters(userLat, userLon, lat, lon)
+                if (distance > (radiusMeters * 1.15).toInt()) continue
+                val rawName = obj.optString("name", "").trim()
+                    .ifBlank { obj.optString("display_name", "").substringBefore(",").trim() }
+                if (rawName.isBlank()) continue
+                val type = obj.optString("type", "supermarket").lowercase(Locale.ROOT)
+                val dedupeKey = "${rawName.lowercase(Locale.ROOT)}_${distance / 40}"
+                if (!seenKeys.add(dedupeKey)) continue
+                val extratags = obj.optJSONObject("extratags")
+                val osmSite = extratags?.optString("website", "")?.takeIf { it.isNotBlank() }
+                    ?: extratags?.optString("contact:website", "")?.takeIf { it.isNotBlank() }
+                val address = obj.optString("display_name", "")
+                    .split(",")
+                    .drop(1)
+                    .take(2)
+                    .joinToString(",")
+                    .trim()
+                    .ifBlank { "Nelle vicinanze" }
+                val place = NearbyPlace(
+                    osmId = "nom_${obj.optLong("osm_id", i.toLong())}",
+                    name = rawName,
+                    brand = rawName,
+                    shopType = type,
+                    shopTypeLabel = mapShopTypeToLabel(type),
+                    address = address,
+                    latitude = lat,
+                    longitude = lon,
+                    distanceMeters = distance,
+                    openingHours = extratags?.optString("opening_hours", "")?.takeIf { it.isNotBlank() },
+                    websiteUrl = null
+                )
+                results.add(
+                    place.copy(
+                        websiteUrl = StoreWebsiteResolver.normalizeUrl(osmSite)
+                            ?: StoreWebsiteResolver.resolvePrimaryWebsiteUrl(place)
+                    )
+                )
+            }
+            return results.sortedBy { it.distanceMeters }.take(25)
+        }
     }
 
     internal fun parsePhotonStoresJson(
@@ -548,9 +673,10 @@ class NearbyStoresService(private val context: Context) {
             if (distance > radiusMeters) continue
 
             val props = feat.optJSONObject("properties") ?: continue
-            val osmKey = props.optString("osm_key", "")
+            val osmKey = props.optString("osm_key", "").lowercase(Locale.ROOT)
             val osmValue = props.optString("osm_value", "supermarket").lowercase(Locale.ROOT)
-            if (osmKey.isNotBlank() && osmKey != "shop") continue
+            val allowedAmenity = osmKey == "amenity" && osmValue in setOf("marketplace", "food_court")
+            if (osmKey.isNotBlank() && osmKey != "shop" && !allowedAmenity) continue
 
             val name = props.optString("name", "").trim()
                 .ifBlank { mapShopTypeToLabel(osmValue) }
@@ -573,20 +699,20 @@ class NearbyStoresService(private val context: Context) {
 
             val osmType = props.optString("osm_type", "N")
             val osmIdVal = props.optLong("osm_id", i.toLong())
-            result.add(
-                NearbyPlace(
-                    osmId = "photon_${osmType}_$osmIdVal",
-                    name = name,
-                    brand = name,
-                    shopType = osmValue,
-                    shopTypeLabel = mapShopTypeToLabel(osmValue),
-                    address = address,
-                    latitude = lat,
-                    longitude = lon,
-                    distanceMeters = distance,
-                    openingHours = null
-                )
+            val place = NearbyPlace(
+                osmId = "photon_${osmType}_$osmIdVal",
+                name = name,
+                brand = name,
+                shopType = osmValue,
+                shopTypeLabel = mapShopTypeToLabel(osmValue),
+                address = address,
+                latitude = lat,
+                longitude = lon,
+                distanceMeters = distance,
+                openingHours = null,
+                websiteUrl = null
             )
+            result.add(place.copy(websiteUrl = StoreWebsiteResolver.resolvePrimaryWebsiteUrl(place)))
         }
         return result
     }
@@ -664,7 +790,15 @@ class NearbyStoresService(private val context: Context) {
         val dedupeKey = "${displayName.lowercase(Locale.ROOT)}_${distance / 40}"
         if (!seenKeys.add(dedupeKey)) return null
 
-        return NearbyPlace(
+        val osmWebsite = StoreWebsiteResolver.normalizeUrl(
+            tags["website"]
+                ?: tags["contact:website"]
+                ?: tags["brand:website"]
+                ?: tags["url"]
+                ?: tags["contact:url"]
+        )
+
+        val basePlace = NearbyPlace(
             osmId = osmId,
             name = displayName,
             brand = brand.ifBlank { displayName },
@@ -674,7 +808,11 @@ class NearbyStoresService(private val context: Context) {
             latitude = lat,
             longitude = lon,
             distanceMeters = distance,
-            openingHours = tags["opening_hours"]?.trim()?.ifBlank { null }
+            openingHours = tags["opening_hours"]?.trim()?.ifBlank { null },
+            websiteUrl = osmWebsite
+        )
+        return basePlace.copy(
+            websiteUrl = osmWebsite ?: StoreWebsiteResolver.resolvePrimaryWebsiteUrl(basePlace)
         )
     }
 

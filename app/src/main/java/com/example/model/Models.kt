@@ -187,7 +187,8 @@ data class NearbyPlace(
     val latitude: Double,
     val longitude: Double,
     val distanceMeters: Int,
-    val openingHours: String? = null
+    val openingHours: String? = null,
+    val websiteUrl: String? = null
 )
 
 data class StoreMatchedProduct(
@@ -197,7 +198,9 @@ data class StoreMatchedProduct(
     val hasOffer: Boolean,
     val offerBadge: String? = null,
     val offerDetails: String? = null,
-    val estimatedPriceEuro: Double? = null
+    val estimatedPriceEuro: Double? = null,
+    val sourceUrl: String? = null,
+    val isVerifiedFromWebsite: Boolean = false
 )
 
 data class StoreProductGroup(
@@ -209,7 +212,9 @@ data class StoreProductGroup(
     val storeSummaryNote: String = "",
     val estimatedCostMinEuro: Double? = null,
     val estimatedCostMaxEuro: Double? = null,
-    val estimatedCostNote: String? = null
+    val estimatedCostNote: String? = null,
+    val websiteUrl: String? = null,
+    val scrapedFromWebsite: Boolean = false
 )
 
 enum class StoreSortMode(val label: String) {
@@ -257,7 +262,9 @@ data class LiveStorePromotion(
     val promoPriceLabel: String,
     val regularPriceLabel: String? = null,
     val validityNote: String,
-    val matchesShoppingList: Boolean = false
+    val matchesShoppingList: Boolean = false,
+    val sourceUrl: String? = null,
+    val isFromStoreWebsite: Boolean = false
 )
 
 data class LiveAlertBanner(

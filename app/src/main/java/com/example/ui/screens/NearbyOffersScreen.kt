@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddShoppingCart
 import androidx.compose.material.icons.filled.Directions
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MyLocation
@@ -332,7 +333,7 @@ fun NearbyOffersScreen(
                     CircularProgressIndicator()
                     Spacer(modifier = Modifier.height(14.dp))
                     Text(
-                        text = "Ricerca promozioni attive nei negozi vicino a te...",
+                        text = "Connessione ai siti dei negozi e ricerca promozioni in corso...",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -474,7 +475,7 @@ fun NearbyOffersScreen(
                                         )
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(
-                                            text = "Promozioni indicative per insegna e periodo sui negozi reali trovati entro ${StoreRadiusOptions.formatKm(searchRadiusMeters)}.",
+                                            text = "Offerte estratte dai siti ufficiali dei negozi e per insegna entro ${StoreRadiusOptions.formatKm(searchRadiusMeters)}.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onTertiaryContainer
                                         )
@@ -488,6 +489,9 @@ fun NearbyOffersScreen(
                                     onAddToList = { onAddPromoToList(promo) },
                                     onOpenDirections = {
                                         openStoreDirections(context, promo.store, onShowFeedback)
+                                    },
+                                    onOpenWebsite = { url ->
+                                        openStoreWebsite(context, url, onShowFeedback)
                                     }
                                 )
                             }
@@ -503,13 +507,16 @@ fun NearbyOffersScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LivePromotionCard(
     promo: LiveStorePromotion,
     onAddToList: () -> Unit,
-    onOpenDirections: () -> Unit
+    onOpenDirections: () -> Unit,
+    onOpenWebsite: (String) -> Unit
 ) {
     val store = promo.store
+    val siteUrl = promo.sourceUrl ?: store.websiteUrl
     val distanceLabel = if (store.distanceMeters < 1000) {
         "${store.distanceMeters} m"
     } else {
@@ -611,33 +618,68 @@ private fun LivePromotionCard(
                 }
             }
 
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (promo.matchesShoppingList) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(
-                            text = "Nella tua lista",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (promo.matchesShoppingList) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = "Nella tua lista",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
                     }
-                } else {
-                    Spacer(modifier = Modifier.width(1.dp))
+                    if (promo.isFromStoreWebsite) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = "Dal sito",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (!siteUrl.isNullOrBlank()) {
+                        OutlinedButton(
+                            onClick = { onOpenWebsite(siteUrl) },
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .height(38.dp)
+                                .testTag("open_promo_website_${promo.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Language,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Sito", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                     OutlinedButton(
                         onClick = onOpenDirections,
                         shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                         modifier = Modifier.height(38.dp)
                     ) {
                         Icon(
@@ -651,7 +693,7 @@ private fun LivePromotionCard(
                     FilledTonalButton(
                         onClick = onAddToList,
                         shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                         modifier = Modifier
                             .height(38.dp)
                             .testTag("add_promo_to_list_${promo.id}")

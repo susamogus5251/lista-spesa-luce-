@@ -73,6 +73,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.Locale
@@ -91,11 +92,17 @@ import kotlin.math.sinh
 import kotlin.math.tan
 
 private object OsmTileCache {
-    private val cache = LruCache<String, ImageBitmap>(96)
+    private val cache = LruCache<String, ImageBitmap>(128)
     private val failedTiles = ConcurrentHashMap<String, Long>()
     private val client = OkHttpClient.Builder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(6, TimeUnit.SECONDS)
+        .dispatcher(
+            Dispatcher().apply {
+                maxRequests = 24
+                maxRequestsPerHost = 12
+            }
+        )
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
         .build()
 
     fun getCached(z: Int, x: Int, y: Int): ImageBitmap? = cache.get("$z/$x/$y")
@@ -104,14 +111,15 @@ private object OsmTileCache {
         val key = "$z/$x/$y"
         cache.get(key)?.let { return it }
         val lastFail = failedTiles[key]
-        if (lastFail != null && System.currentTimeMillis() - lastFail < 20_000L) {
+        if (lastFail != null && System.currentTimeMillis() - lastFail < 15_000L) {
             return null
         }
 
         val sub = arrayOf("a", "b", "c")[((x + y).let { if (it < 0) -it else it }) % 3]
         val urls = listOf(
-            "https://$sub.tile.openstreetmap.org/$z/$x/$y.png",
-            "https://basemaps.cartocdn.com/rastertiles/voyager/$z/$x/$y.png"
+            "https://basemaps.cartocdn.com/rastertiles/voyager/$z/$x/$y.png",
+            "https://$sub.tile.openstreetmap.fr/hot/$z/$x/$y.png",
+            "https://$sub.tile.openstreetmap.org/$z/$x/$y.png"
         )
 
         return withContext(Dispatchers.IO) {
@@ -253,7 +261,7 @@ fun NearbyStoresMapView(
         }
 
         LaunchedEffect(visibleTileKeys) {
-            val missing = visibleTileKeys.take(20).filter { (z, x, y) ->
+            val missing = visibleTileKeys.take(24).filter { (z, x, y) ->
                 OsmTileCache.getCached(z, x, y) == null
             }
             if (missing.isNotEmpty()) {
@@ -262,7 +270,9 @@ fun NearbyStoresMapView(
                         async {
                             val loaded = OsmTileCache.fetchTile(z, x, y)
                             if (loaded != null) {
-                                tileRevision++
+                                withContext(Dispatchers.Main.immediate) {
+                                    tileRevision++
+                                }
                             }
                         }
                     }.awaitAll()
